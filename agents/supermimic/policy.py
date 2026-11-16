@@ -171,12 +171,53 @@ class MoeActor(HistoryActor):
         return self.actor(torch.cat((latent, velocity, current), -1))
 
 
+class PayloadMoeActor(MoeActor):
+    """以历史估计的载荷质量条件化策略；部署输入仍只有本体历史。"""
+
+    def __init__(self, spec, config, observation_term_dims):
+        HistoryActor.__init__(self, spec, observation_term_dims, config.moe_latent_dim)
+        self.encoder = StudentMoEEncoder(
+            config.moe_expert_num, self.observation_dim * self.history_length, tuple(config.moe_hidden),
+            self.latent_dim)
+        self.embodiment_encoder = nn.GRU(self.observation_dim, 128, batch_first=True)
+        self.embodiment_head = Mlp([128, 64, 1])
+        self.embodiment_max_kg = float(config.embodiment_max_kg)
+        self.input_order = "latent_body_velocity_current_frame_estimated_payload_mass"
+        self.actor = Mlp([self.latent_dim + self.velocity_dim + self.observation_dim + 1,
+                          *config.actor_hidden, self.action_dim])
+
+    @torch.jit.export
+    def estimate_embodiment(self, history: Tensor) -> Tensor:
+        """因果地估计当前相对名义Go2的附加载荷，单位kg，范围0–10。"""
+        frames = self.framed(history)
+        flattened = self.normalizer(frames.reshape(-1, self.observation_dim * self.history_length))
+        normalized = flattened.reshape(-1, self.history_length, self.observation_dim)
+        features, _ = self.embodiment_encoder(normalized)
+        return self.embodiment_max_kg * torch.sigmoid(self.embodiment_head(features[:, -1]).squeeze(-1))
+
+    def forward_with_embodiment(self, history: Tensor, mass_kg: Tensor) -> Tensor:
+        """接受外部估计值以便离线消融；常规部署只调用forward(history)。"""
+        flattened = history.reshape(-1, self.observation_dim * self.history_length)
+        latent, velocity = self.encode(flattened)
+        current = self.frame_normalizer(flattened[:, -self.observation_dim:])
+        mass = mass_kg.reshape(-1, 1).to(dtype=history.dtype, device=history.device)
+        conditioned = mass.clamp(0.0, self.embodiment_max_kg) / self.embodiment_max_kg
+        return self.actor(torch.cat((latent, velocity, current, conditioned), -1))
+
+    def forward(self, history: Tensor) -> Tensor:
+        """策略梯度不更新物理量估计器；估计器由标签和可微模型残差单独校准。"""
+        mass_kg = self.estimate_embodiment(history).detach()
+        return self.forward_with_embodiment(history, mass_kg)
+
+
 # ---------- 装配与价值网络 ----------
 
 def make_actor(spec, config, observation_term_dims=None):
     """按明确模型标识装配混合专家历史策略。"""
     if spec.model_id == "supermimic_moe_velocity_v1":
         return MoeActor(spec, config, observation_term_dims)
+    if spec.model_id == "supermimic_moe_payload_v1":
+        return PayloadMoeActor(spec, config, observation_term_dims)
     raise ValueError(f"Unsupported policy model identifier: {spec.model_id}")
 
 

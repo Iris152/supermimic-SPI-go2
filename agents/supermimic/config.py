@@ -64,6 +64,10 @@ class SuperMimicConfig:
     moe_hidden: tuple[int, ...] = (512, 256, 128)
     moe_latent_dim: int = 32
     velocity_loss_coef: float = 1.0  # 同时刻机身系xyz线速度MSE的权重，潜特征维度不包含这3维。
+    embodiment_max_kg: float = 10.0
+    embodiment_supervision_coef: float = 1.0
+    embodiment_dynamics_coef: float = 0.25
+    embodiment_dynamics_warmup_updates: int = 100
     learning_rate: float = 2e-4
     actor_lr_scale: float = 1.0
     actor_optimizer: str = "adam"  # muon_adam将策略全部Linear权重交给Muon，其余参数使用Adam。
@@ -123,10 +127,15 @@ class SuperMimicConfig:
             raise ValueError("collect_det_frac must be finite and within [0,1]")
         if self.gamma == 1 or self.lr_final_frac == 0 or self.wm_prioritized_frac + self.wm_archive_frac > 1:
             raise ValueError("Invalid discount, final learning rate or replay fractions")
-        for name in ("learning_rate", "actor_lr_scale", "grad_clip", "grad_clip_element", "velocity_loss_coef"):
+        for name in ("learning_rate", "actor_lr_scale", "grad_clip", "grad_clip_element", "velocity_loss_coef",
+                     "embodiment_max_kg", "embodiment_supervision_coef", "embodiment_dynamics_coef"):
             value = getattr(self, name)
             if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be finite and positive")
+        if (isinstance(self.embodiment_dynamics_warmup_updates, bool)
+                or not isinstance(self.embodiment_dynamics_warmup_updates, int)
+                or self.embodiment_dynamics_warmup_updates < 1):
+            raise ValueError("embodiment_dynamics_warmup_updates must be a positive integer")
         for name in ("action_noise", "collapse_falls"):
             if isinstance(getattr(self, name), bool) or not math.isfinite(getattr(self, name)) or getattr(self, name) < 0:
                 raise ValueError(f"{name} must be finite and nonnegative")

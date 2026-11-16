@@ -38,10 +38,20 @@ def validate_config(cfg: Go2ReferenceCfg) -> None:
         raise ValueError("Episode duration must be positive and finite")
     if not math.isfinite(cfg.sim.timestep) or cfg.sim.timestep <= 0:
         raise ValueError("Simulation timestep must be positive and finite")
+    if (not math.isfinite(cfg.payload.shock_increment_kg) or cfg.payload.shock_increment_kg <= 0
+            or not 0 <= cfg.payload.shock_probability <= 1 or not cfg.payload.shock_steps
+            or any(isinstance(step, bool) or not isinstance(step, int) or step < 1
+                   for step in cfg.payload.shock_steps)):
+        raise ValueError("Payload shock settings must be finite and use positive control steps")
+    if (len(cfg.payload.initial_mass_range_kg) != 2
+            or cfg.payload.initial_mass_range_kg[0] < 0
+            or cfg.payload.initial_mass_range_kg[0] > cfg.payload.initial_mass_range_kg[1]
+            or cfg.payload.initial_mass_range_kg[1] + cfg.payload.shock_increment_kg > cfg.algo.embodiment_max_kg):
+        raise ValueError("Initial payload range must fit the embodiment estimator range")
     if isinstance(cfg.control.decimation, bool) or not isinstance(cfg.control.decimation, int) or cfg.control.decimation < 1:
         raise ValueError("Control decimation must be a positive integer")
-    if cfg.env.num_obs_history != 5:
-        raise ValueError("The Go2 actor requires exactly five history frames")
+    if cfg.env.num_obs_history != 20:
+        raise ValueError("The payload-adaptive Go2 actor requires exactly twenty history frames")
     if cfg.experiment.contact_source not in ("height", "model"):
         raise ValueError("The Go2 contact source must be height or model")
     if not isinstance(cfg.experiment.actor_phase, bool):
@@ -193,6 +203,12 @@ def make_go2_supermimic_env_cfg(
                 "asset_cfg": SceneEntityCfg("robot", body_names=("base",)), "operation": "add",
                 "ranges": {axis: tuple(domain.com_range[name]) for axis, name in enumerate(("x", "y", "z"))},
             }),
+        })
+    if cfg.payload.enabled:
+        events["payload_mass"] = EventTermCfg(func=envs_mdp.dr.body_mass, mode="startup", params={
+            "asset_cfg": SceneEntityCfg("robot", body_names=("base",)),
+            "operation": "add", "ranges": tuple(cfg.payload.initial_mass_range_kg),
+            "distribution": "uniform", "shared_random": True,
         })
 
     # ---------- 终止与任务逻辑边界 ----------

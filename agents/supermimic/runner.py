@@ -394,6 +394,7 @@ class SuperMimicRunner:
                         window = self._model_sampling() if self._model_sampling is not None else self._model_batch()
                     with self.timing.section("wm_update"):
                         model_metrics.add(self.learner.fit_model(window))
+                        model_metrics.add(self.learner.fit_embodiment(window))
                     del window
                 averages, model_validity = model_metrics.mean(self.config.wm_updates)
                 metrics.update(averages)
@@ -536,7 +537,7 @@ class SuperMimicRunner:
         saved_learner = data.get("learner", {})
         # 在写入任何网络参数前核对实际要恢复的优化器，避免跨类型的部分恢复。
         for name, field in (("actor", "actor_optimizer"), ("model", "wm_optimizer")):
-            if same[name] and name in saved_learner:
+            if (same.get(name, same["actor"]) and name in saved_learner):
                 kind = getattr(self.config, field)
                 saved_kind = getattr(saved_config, field)
                 state_kind = "muon_adam" if "muon" in saved_learner[name] else "adam"
@@ -557,12 +558,19 @@ class SuperMimicRunner:
         if same["critic"]:
             self.critic.load_state_dict(data["critic"])
         self.learner = self._make_learner()
-        for name in ("actor", "model", "critic"):
-            if same[name] and name in saved_learner:
+        # The estimator has an independent optimizer and is not a Runner field.
+        same["embodiment"] = (self.learner.embodiment_optimizer is not None
+                              and "embodiment" in saved_learner)
+        for name in ("actor", "model", "critic", "embodiment"):
+            if name == "embodiment" and not same["embodiment"]:
+                continue
+            if same.get(name, False) and name in saved_learner:
                 self.learner.load_optimizer_state_dict(name, saved_learner[name])
             # 该累计计数仅用于本项目日志，不影响来源的学习率和预热排期。
-            if continue_run and same[name]:
+            if continue_run and name in ("actor", "model", "critic") and same[name]:
                 setattr(self.learner, name + "_updates", saved_learner.get(name + "_updates", 0))
+        if continue_run and self.learner.embodiment_optimizer is not None:
+            self.learner.embodiment_updates = int(saved_learner.get("embodiment_updates", 0))
         if not same["model"]:
             self.learner.policy_start = max(self.learner.policy_start, self.config.wm_rewarmup_iterations)
             self.learner.actor_frozen_until = self.learner.policy_start + self.config.critic_warmup_iterations

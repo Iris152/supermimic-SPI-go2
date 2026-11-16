@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import torch
 from mjlab.envs import ManagerBasedRlEnv
+from mjlab.managers.event_manager import RecomputeLevel
 
 from agents.supermimic.interfaces import EnvStep, TaskState
 
@@ -22,6 +23,7 @@ from ..mdp.state_spec import (
 )
 from ..mdp.reference_task import Go2ReferenceTaskModel
 from ..mdp.reference_state import ANGULAR_BODY, CONTEXT_COM
+from ..mdp.state_spec import CONTEXT_PAYLOAD_MASS
 from ..mdp.terrains import PlaneSurface, TerrainMap, TerrainSurface
 
 
@@ -53,6 +55,18 @@ class Go2TransitionAdapter:
             self.device = next(iter(self.raw_env.scene.entities.values())).data.joint_pos.device
             self.num_envs = self.raw_env.num_envs
             self.robot = self.raw_env.scene["robot"]
+            # Keep a per-world Warp mass field even in playback, where startup DR is disabled.
+            sim = self.raw_env.sim
+            if "body_mass" not in sim.expanded_fields:
+                sim.expand_model_fields(("body_mass",))
+            self._payload_body_id = int(sim.mj_model.body("robot/base").id)
+            self._payload_nominal_body_mass = float(sim.mj_model.body_mass[self._payload_body_id])
+            self._payload_initial_body_mass = sim.model.body_mass[:, self._payload_body_id].clone()
+            self._payload_applied = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+            self._payload_episode_steps = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+            self._payload_event_step = torch.full_like(self._payload_episode_steps, -1)
+            self._payload_event_delta = torch.full((self.num_envs,), cfg.payload.shock_increment_kg,
+                                                    dtype=torch.float32, device=self.device)
             if tuple(self.robot.joint_names) != JOINT_NAMES:
                 raise ValueError("Go2 asset joint order differs from the task specification")
             action = self.raw_env.action_manager.get_term("joint_pos")
@@ -137,9 +151,57 @@ class Go2TransitionAdapter:
         bounds, probability = self.command_curriculum.parameters(self.terrain_curriculum.family_ids[ids])
         context[:, CONTEXT_RANGES] = bounds
         context[:, CONTEXT_ZERO_PROBABILITY] = probability.squeeze(-1)
+        context[:, CONTEXT_PAYLOAD_MASS] = (
+            self.raw_env.sim.model.body_mass[ids, self._payload_body_id] - self._payload_nominal_body_mass
+        )
         return context
 
+    @torch.no_grad()
+    def _restore_payload_rows(self, ids):
+        changed = self._payload_applied[ids]
+        if changed.any():
+            rows = ids[changed]
+            self.raw_env.sim.model.body_mass[rows, self._payload_body_id] = self._payload_initial_body_mass[rows]
+            self.raw_env.sim.recompute_constants(RecomputeLevel.set_const)
+        self._payload_applied[ids] = False
+        self._payload_episode_steps[ids] = 0
+
+    @torch.no_grad()
+    def _schedule_episode_payload(self, ids):
+        self._payload_event_step[ids] = -1
+        if self.play or not self.cfg.payload.enabled:
+            return
+        steps = torch.tensor(self.cfg.payload.shock_steps, dtype=torch.long, device=self.device)
+        selected = steps[torch.randint(steps.numel(), (ids.numel(),), device=self.device)]
+        enabled = torch.rand(ids.numel(), device=self.device) < self.cfg.payload.shock_probability
+        self._payload_event_step[ids] = torch.where(enabled, selected, -1)
+        self._payload_event_delta[ids] = self.cfg.payload.shock_increment_kg
+
+    @torch.no_grad()
+    def schedule_payload_shock(self, *, step: int, increment_kg: float = 5.0, env_ids=None):
+        """为评测／演示设置确定性突变；策略接口不返回真实载荷标签。"""
+        if isinstance(step, bool) or not isinstance(step, int) or step < 1:
+            raise ValueError("Payload shock step must be a positive integer")
+        if not torch.isfinite(torch.tensor(increment_kg)) or increment_kg <= 0:
+            raise ValueError("Payload increment must be positive and finite")
+        ids = (torch.arange(self.num_envs, device=self.device) if env_ids is None else
+               torch.as_tensor(env_ids, dtype=torch.long, device=self.device))
+        if ids.ndim != 1 or (ids < 0).any() or (ids >= self.num_envs).any():
+            raise ValueError("Payload shock environment IDs are invalid")
+        self._payload_event_step[ids] = step
+        self._payload_event_delta[ids] = increment_kg
+
+    @torch.no_grad()
+    def _apply_scheduled_payload(self):
+        triggered = self._payload_event_step == self._payload_episode_steps
+        if triggered.any():
+            self.raw_env.sim.model.body_mass[triggered, self._payload_body_id] += self._payload_event_delta[triggered]
+            self._payload_applied[triggered] = True
+            self._payload_event_step[triggered] = -1
+            self.raw_env.sim.recompute_constants(RecomputeLevel.set_const)
+
     def _reset_rows(self, ids):
+        self._restore_payload_rows(ids)
         self._set_origins(ids)
         self.raw_env.reset(env_ids=ids)
         physical = self.task.read_physical(self.raw_env)
@@ -155,6 +217,7 @@ class Go2TransitionAdapter:
                 getattr(self._state, name)[ids] = getattr(reset_state, name)
         self.terrain_curriculum.reset(ids, self.robot.data.root_link_pos_w[ids, :2])
         self.context_version[ids] += 1
+        self._schedule_episode_payload(ids)
         for values in self._episode_reward_sums.values():
             values[ids] = 0
 
@@ -183,12 +246,19 @@ class Go2TransitionAdapter:
         before = self._state.detached_clone()
         versions = self.context_version.clone()
         _, _, _, raw_truncated, _ = self.raw_env.step(actions)
+        self._payload_episode_steps += 1
         physical = self.task.read_physical(self.raw_env).clone()
         if not torch.isfinite(physical).all():
             raise FloatingPointError("Go2 physical state contains non-finite values")
         sensor = self.raw_env.scene["feet_ground_contact"].data
         final = self.task.advance(before, actions, physical,
                                   contact_times=(sensor.current_air_time.clone(), sensor.current_contact_time.clone())).detached_clone()
+        # 决策边界的载荷事件在本动作完成后生效；当前transition仍标注旧质量，
+        # 下一帧观测产生的速度变化才可用于因果估计。
+        self._apply_scheduled_payload()
+        final.context[:, CONTEXT_PAYLOAD_MASS] = (
+            self.raw_env.sim.model.body_mass[:, self._payload_body_id] - self._payload_nominal_body_mass
+        )
         if self._play_commands is not None:
             final.command.copy_(self._play_commands)
         terminated = (torch.zeros(self.num_envs, dtype=torch.bool, device=self.device) if self.no_terminations

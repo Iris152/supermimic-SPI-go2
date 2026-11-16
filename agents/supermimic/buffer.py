@@ -30,10 +30,12 @@ class Window:
     targets: TaskState
     valid: Tensor
     terminated: Tensor
+    history: Tensor
+    history_depth: Tensor
 
     def index(self, index):
         return Window(self.initial.index(index), self.actions[index], self.targets.index(index),
-                      self.valid[index], self.terminated[index])
+                      self.valid[index], self.terminated[index], self.history[index], self.history_depth[index])
 
     @staticmethod
     def concatenate(windows):
@@ -41,7 +43,9 @@ class Window:
             return TaskState(**{field.name: torch.cat([getattr(getattr(window, name), field.name) for window in windows])
                                 for field in fields(TaskState)})
         return Window(states("initial"), torch.cat([window.actions for window in windows]), states("targets"),
-                      torch.cat([window.valid for window in windows]), torch.cat([window.terminated for window in windows]))
+                      torch.cat([window.valid for window in windows]), torch.cat([window.terminated for window in windows]),
+                      torch.cat([window.history for window in windows]),
+                      torch.cat([window.history_depth for window in windows]))
 
 
 class Replay:
@@ -159,13 +163,27 @@ class Replay:
         return Seed(self.states.index((slots, rows)), history)
 
     def sample_windows(self, batch: int, horizon: int, *, device_indices=False) -> Window:
-        rows, starts = self._sample_indices(batch, horizon, device_indices=device_indices)
+        rows, absolute = self._sample_positions(batch, horizon, device_indices)
+        starts = absolute % self.capacity
         slots = (starts[:, None] + torch.arange(horizon, device=self.device)) % self.capacity
         done = self.done[slots, rows[:, None]]
         valid = (~done).cumprod(dim=1).bool()
+        history = self._histories_at(absolute, rows).to(torch.float16)
+        history_depth = (torch.full((batch,), self.spec.history_length, dtype=torch.int32, device=self.device)
+                         if self.history_storage == "full" else self.history_depth[starts, rows])
         return Window(self.states.index((starts, rows)), self.actions[slots, rows[:, None]],
                       self.states.index(((slots + 1) % self.capacity, rows[:, None])), valid,
-                      self.terminated[slots, rows[:, None]])
+                      self.terminated[slots, rows[:, None]], history, history_depth)
+
+    def _histories_at(self, absolute: Tensor, rows: Tensor) -> Tensor:
+        """按绝对回放时钟重建因果历史，支持模型窗口内每一步的估计器输入。"""
+        slots = absolute % self.capacity
+        if self.history_storage == "full":
+            return self.histories[slots, rows].float()
+        depth = self.history_depth[slots, rows]
+        back = torch.minimum(self.history_offsets[None, :], depth[:, None] - 1)
+        frame_slots = (absolute[:, None] - back) % self.frame_capacity
+        return self.observation_frames[frame_slots, rows[:, None]].float()
 
 
 class WindowArchive:
@@ -198,7 +216,8 @@ class WindowArchive:
                 return torch.zeros((self.capacity + candidates, *value.shape[1:]), dtype=value.dtype, device=device)
 
             storage = Window(windows.initial.map(allocate), allocate(windows.actions), windows.targets.map(allocate),
-                             allocate(windows.valid), allocate(windows.terminated))
+                             allocate(windows.valid), allocate(windows.terminated), allocate(windows.history),
+                             allocate(windows.history_depth))
             if self.storage is not None:
                 for name in ("initial", "targets"):
                     for field in fields(TaskState):
@@ -206,6 +225,8 @@ class WindowArchive:
                             getattr(getattr(self.storage, name), field.name)[:self.capacity])
                 for name in ("actions", "valid", "terminated"):
                     getattr(storage, name)[:self.capacity].copy_(getattr(self.storage, name)[:self.capacity])
+                storage.history[:self.capacity].copy_(self.storage.history[:self.capacity])
+                storage.history_depth[:self.capacity].copy_(self.storage.history_depth[:self.capacity])
             self.storage, self._scratch_capacity = storage, candidates
             self.size, self.clock = self.size.to(device), self.clock.to(device)
         keep = torch.ones(candidates, dtype=torch.bool, device=device) if keep is None else keep
@@ -219,6 +240,8 @@ class WindowArchive:
                 getattr(getattr(self.storage, name), field.name)[indices] = getattr(getattr(windows, name), field.name)
         for name in ("actions", "valid", "terminated"):
             getattr(self.storage, name)[indices] = getattr(windows, name)
+        self.storage.history[indices] = windows.history
+        self.storage.history_depth[indices] = windows.history_depth
         count = accepted.sum()
         self.clock.add_(count)
         self.size.add_(count).clamp_max_(self.capacity)
@@ -248,4 +271,6 @@ class WindowArchive:
 
         return Window(state("initial"), torch.where(populated, sampled.actions, fallback.actions), state("targets"),
                       torch.where(populated, sampled.valid, fallback.valid),
-                      torch.where(populated, sampled.terminated, fallback.terminated))
+                      torch.where(populated, sampled.terminated, fallback.terminated),
+                      torch.where(populated, sampled.history, fallback.history),
+                      torch.where(populated, sampled.history_depth, fallback.history_depth))

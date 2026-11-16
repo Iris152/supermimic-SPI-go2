@@ -119,9 +119,13 @@ class CudaGraphLearner(Learner):
         self._model_update = CapturedUpdate(self._model_core, self.device)
 
     def reset_policy_optimizers(self):
-        """护栏重建优化器时同步失效旧 actor／critic 图，不动世界模型图。"""
+        """护栏重建优化器时同步失效旧 actor／critic 图并清理估计器动量。"""
         self.actor_optimizer = self._make_optimizer("actor", capturable=True)
         self.critic_optimizer = self._make_optimizer("critic", capturable=True)
+        if getattr(self, "embodiment_optimizer", None) is not None:
+            parameters = list(self.actor.embodiment_encoder.parameters()) + list(self.actor.embodiment_head.parameters())
+            self.embodiment_optimizer = torch.optim.Adam(parameters, lr=self.config.learning_rate)
+            self.embodiment_updates = 0
         self._actor_updates = {}
         self._critic_update = None
 
@@ -136,6 +140,8 @@ class CudaGraphLearner(Learner):
     def load_optimizer_state_dict(self, name, data):
         """恢复时保留设备学习率地址，避免重放使用旧常量或旧优化器状态。"""
         optimizer = getattr(self, name + "_optimizer")
+        if name == "embodiment":
+            return super().load_optimizer_state_dict(name, data)
         if isinstance(optimizer, MuonAdam):
             optimizer.load_state_dict(data)
         else:

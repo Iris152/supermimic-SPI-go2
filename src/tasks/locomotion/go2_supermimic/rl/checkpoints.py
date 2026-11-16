@@ -60,7 +60,7 @@ def load_playback_source(task_id: str, checkpoint_file: str | Path) -> PlaybackS
         raise ValueError("Playback task terrain mode differs from the saved configuration")
     # 与训练保持相同的可信文件约定；只把所需策略装配到目标设备。
     checkpoint = torch.load(path, map_location="cpu", weights_only=False)
-    if not isinstance(checkpoint, dict) or checkpoint.get("format") != "supermimic_moe_velocity_v1":
+    if not isinstance(checkpoint, dict) or checkpoint.get("format") != "supermimic_moe_payload_v1":
         raise ValueError("Incompatible SuperMimic checkpoint format")
     task_metadata = checkpoint.get("go2_task")
     if (not isinstance(task_metadata, dict) or not isinstance(task_metadata.get("curriculum"), dict)
@@ -78,6 +78,9 @@ def build_playback_policy(source: PlaybackSource, adapter) -> torch.nn.Module:
     for section, name in (("env", "num_envs"), ("noise", "add_noise"), ("terrain", "curriculum")):
         expected[section][name] = actual[section][name]
     expected["domain_randomization"]["enabled"] = actual["domain_randomization"]["enabled"]
+    # Play disables automatic randomization/events, while retaining the trained
+    # payload model so evaluation can schedule a deterministic shock explicitly.
+    expected["payload"]["enabled"] = actual["payload"]["enabled"]
     if json.dumps(expected, sort_keys=True) != json.dumps(actual, sort_keys=True):
         raise ValueError("Playback configuration changed unsupported task semantics")
     if source.snapshot["geometry_hash"] != adapter.surface.geometry_hash:

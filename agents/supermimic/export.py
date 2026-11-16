@@ -37,8 +37,15 @@ def _prepare_policy(actor, iteration, metadata):
                "gate_input": "normalized_history", "latent_normalization": "l2_after_mixture",
                "velocity": {"frame": "body", "components": ["vx", "vy", "vz"], "units": "m/s",
                             "time": "current", "normalization": "none"}}
+    if hasattr(module, "embodiment_encoder"):
+        encoder["embodiment"] = {"type": "gru", "hidden_size": 128,
+                                 "output": "estimated_payload_mass_kg",
+                                 "range": [0.0, float(module.embodiment_max_kg)],
+                                 "history_frames": module.history_length}
     information = {
-        **(metadata or {}), "format": "supermimic_moe_velocity_policy_v1",
+        **(metadata or {}),
+        "format": ("supermimic_moe_payload_policy_v1" if hasattr(module, "embodiment_encoder")
+                   else "supermimic_moe_velocity_policy_v1"),
         "iteration": iteration,
         "input_name": "obs_history", "output_name": "actions", "dtype": "float32",
         "source_network_precision": source_precision, "export_network_precision": "fp32",
@@ -50,7 +57,7 @@ def _prepare_policy(actor, iteration, metadata):
                           "formula": "clamp((x-mean)/(sqrt(var)+1e-6),-10,10)"},
         "action_semantics": "unscaled_joint_position_offsets", "action_transform": "identity",
         "actor_input_order": module.input_order,
-        "actor_input_dim": module.latent_dim + module.velocity_dim + module.observation_dim,
+        "actor_input_dim": module.actor.network[0].in_features,
         "encoder": encoder,
     }
     return module, information

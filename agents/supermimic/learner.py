@@ -60,6 +60,11 @@ class Learner:
         self._device_counts = torch.zeros(4, dtype=torch.int64, device=next(model.parameters()).device)
         self.reset_policy_optimizers()
         self.model_optimizer = self._make_optimizer("model")
+        self.embodiment_optimizer = None
+        self.embodiment_updates = 0
+        if hasattr(actor, "embodiment_encoder"):
+            parameters = list(actor.embodiment_encoder.parameters()) + list(actor.embodiment_head.parameters())
+            self.embodiment_optimizer = torch.optim.Adam(parameters, lr=config.learning_rate)
         self.imagination = Imagination(task, actor, model, critic, config)
         self.critic_loss_kernel = (compile_kernel(self._critic_loss, config.compile_backend)
                                    if config.compile_imagination else self._critic_loss)
@@ -121,9 +126,13 @@ class Learner:
         return torch.optim.Adam(parameters, lr=rate, betas=betas, fused=fused, capturable=capturable)
 
     def reset_policy_optimizers(self):
-        """重建策略和价值优化器；世界模型优化器由其独立生命周期管理。"""
+        """重建策略、价值和载荷估计优化器；世界模型独立管理。"""
         self.actor_optimizer = self._make_optimizer("actor")
         self.critic_optimizer = self._make_optimizer("critic")
+        if getattr(self, "embodiment_optimizer", None) is not None:
+            parameters = list(self.actor.embodiment_encoder.parameters()) + list(self.actor.embodiment_head.parameters())
+            self.embodiment_optimizer = torch.optim.Adam(parameters, lr=self.config.learning_rate)
+            self.embodiment_updates = 0
 
     def schedule(self, iteration: int):
         """策略斜率从冻结结束、预热结束和回滚点三者最晚处起算。"""
@@ -138,6 +147,9 @@ class Learner:
         for optimizer in (self.model_optimizer, self.critic_optimizer):
             for group in optimizer.param_groups:
                 group["lr"] = rate
+        if self.embodiment_optimizer is not None:
+            for group in self.embodiment_optimizer.param_groups:
+                group["lr"] = rate
 
     def fit_model(self, window):
         self.model_optimizer.zero_grad(set_to_none=True)
@@ -150,6 +162,44 @@ class Learner:
         self.nonfinite_steps.add_(~finite)
         return {"wm_loss": loss.detach(), "wm_grad_norm": gradient.detach(),
                 "wm_valid_steps": window.valid.sum(), "wm_skipped": (~finite).float()}
+
+    def fit_embodiment(self, window):
+        """以质量标签和冻结可微模型单步残差校准历史载荷估计器。"""
+        if self.embodiment_optimizer is None:
+            return {}
+        state = window.initial
+        target = window.targets.index((slice(None), 0))
+        action = window.actions[:, 0]
+        history = window.history.float()
+        mass_target = self.task.embodiment_mass(state).detach().clamp(0.0, self.config.embodiment_max_kg)
+        mass_next = self.task.embodiment_mass(target).detach()
+        mass_hat = self.actor.estimate_embodiment(history)
+        supervision = torch.nn.functional.smooth_l1_loss(mass_hat, mass_target, beta=0.5)
+        stable = window.valid[:, 0] & ((mass_next - mass_target).abs() < 1e-5)
+        with frozen(self.model):
+            prediction = self.model(state, action, embodiment_hat=mass_hat)
+            residual = self.task.model_error(state, prediction, target, state) / self.model.loss_scale().detach()
+            row_error = residual.square().mean(-1)
+            count = stable.sum()
+            dynamics = (row_error * stable).sum() / count.clamp_min(1)
+        warmup = min(1.0, self.embodiment_updates / max(1, self.config.embodiment_dynamics_warmup_updates))
+        loss = (self.config.embodiment_supervision_coef * supervision
+                + self.config.embodiment_dynamics_coef * warmup * dynamics)
+        self.embodiment_optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        gradient = clip_gradients(
+            list(self.actor.embodiment_encoder.parameters()) + list(self.actor.embodiment_head.parameters()),
+            self.config.grad_clip,
+        )
+        finite = torch.isfinite(gradient) & torch.isfinite(loss)
+        _step_if_finite(self.embodiment_optimizer, finite)
+        self.embodiment_updates += int(bool(finite))
+        self.nonfinite_steps.add_(~finite)
+        return {"embodiment/loss": loss.detach(), "embodiment/supervision_loss": supervision.detach(),
+                "embodiment/dynamics_residual": dynamics.detach(),
+                "embodiment/dynamics_valid_fraction": stable.float().mean(),
+                "embodiment/mass_rmse_kg": (mass_hat.detach() - mass_target).square().mean().sqrt(),
+                "embodiment/grad_norm": gradient.detach()}
 
     def _critic_loss(self, features, targets):
         return (self.critic(features) - targets).square().mean()
@@ -258,6 +308,9 @@ class Learner:
     def state_dict(self):
         state = {"actor": self.actor_optimizer.state_dict(), "model": self.model_optimizer.state_dict(),
                  "critic": self.critic_optimizer.state_dict()}
+        if self.embodiment_optimizer is not None:
+            state["embodiment"] = self.embodiment_optimizer.state_dict()
+            state["embodiment_updates"] = self.embodiment_updates
         state.update(zip(self._counter_names, self._device_counts.detach().cpu().tolist()))
         return state
 
@@ -280,7 +333,12 @@ class Learner:
                 saved["step"] = saved["step"].cpu()
 
     def load_state_dict(self, data):
-        for name in ("actor", "model", "critic"):
+        for name in ("actor", "model", "critic", "embodiment"):
+            if name == "embodiment" and self.embodiment_optimizer is None:
+                continue
+            if name == "embodiment" and name not in data:
+                continue
             self.load_optimizer_state_dict(name, data[name])
+        self.embodiment_updates = int(data.get("embodiment_updates", 0))
         for name in ("actor_updates", "model_updates", "critic_updates"):
             setattr(self, name, data[name])

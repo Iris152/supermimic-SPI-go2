@@ -36,7 +36,12 @@ class Imagination:
         action = self.actor(history)
         with torch.no_grad():
             features = self.task.privileged(state)
-        predicted = self.model(state, action)
+        if hasattr(self.actor, "estimate_embodiment"):
+            # 想象动力学只读取因果历史估计，不使用TaskState内的仿真标签。
+            embodiment_hat = self.actor.estimate_embodiment(history).detach()
+            predicted = self.model(state, action, embodiment_hat=embodiment_hat)
+        else:
+            predicted = self.model(state, action)
         failure = self.task.soft_termination(predicted)
         reward = self.task.reward(state, action, predicted, failure)
         frame = self.task.observe(predicted, noisy=True)

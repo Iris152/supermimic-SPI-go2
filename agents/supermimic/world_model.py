@@ -119,8 +119,9 @@ class WorldModel(nn.Module):
             raise FloatingPointError("Normalization data contains non-finite values")
         self.apply_statistics(statistics)
 
-    def forward(self, state: TaskState, action: Tensor, recorded_current: TaskState | None = None) -> TaskState:
-        inputs = (self.task.model_input(state, action) if recorded_current is None
+    def forward(self, state: TaskState, action: Tensor, recorded_current: TaskState | None = None,
+                embodiment_hat: Tensor | None = None) -> TaskState:
+        inputs = (self.task.model_input(state, action, embodiment_hat) if recorded_current is None
                   else self.task.supervised_model_input(state, action, recorded_current))
         normalized = self.input_norm(inputs)
         if self.use_bf16:

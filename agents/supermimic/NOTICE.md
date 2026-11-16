@@ -10,7 +10,11 @@ Go2结构化动力学的数学实现以 [BlinkMimic@d264658 `networks.py:113-209
 
 可选网络BF16精度采用 [BlinkMimic@d264658 `run_mlp`](https://github.com/fuyichen0725/blinkmimic/blob/d264658d6c9ce61fb52f9f0f8985a369f3ccc409/src/blinkmimic/networks.py#L64) 的局部autocast与输出转FP32边界，并参考 [XMimic@54860e1 `nets.py`](https://github.com/nico-bohlinger/xmimic/blob/54860e100251fa80143627565568d5e6b0ff2c2b/xmimic/nets.py#L43)、`fast_nets.py` 与 `tests/test_fast_equiv.py` 区分矩阵精度、状态精度及梯度差异。三个网络开关独立，Go2主线新训练默认开启BF16；归一化、状态积分、奖励、返回递推、MoE分组卷积与融合均沿用FP32。XMimic使用JAX及G1动作跟踪，本项目为PyTorch与Go2速度跟踪；不移植其跨时间步梯度合并、自定义VJP或LayerNorm，外部加速结果不代表本项目性能。
 
-训练使用 `moe_history`、默认8个专家，检查点格式为 `supermimic_moe_velocity_v1`。本目录作为本项目源码维护，不依赖参考项目的Python运行环境。
+当前 Go2 载荷自适应主线使用 `moe_history`、20 帧历史、默认 8 个专家，检查点格式为 `supermimic_moe_payload_v1`；旧的 `supermimic_moe_velocity_v1` 仅代表早期五帧基线接口。本目录作为本项目源码维护，不依赖参考项目的 Python 运行环境。
+
+## Go2 载荷自适应扩展
+
+`PayloadMoeActor` 从 20 帧本体感知历史经 GRU 估计相对名义机身载荷（0--10 kg），再以估计值条件化 MoE actor。部署 actor 只接收本体历史和速度命令，不读取仿真器 body mass；质量标签只用于训练监督、世界模型一致性损失和离线评测 oracle 分支。世界模型输入包含该估计质量，估计器更新时冻结世界模型并对稳定单步转移施加可微动力学残差。仿真通过 MuJoCo-Warp 的 `sim.model.body_mass` 和 `recompute_constants(set_const)` 注入载荷，播放／评测可在决策边界调度 +5 kg 突变。
 
 各机器人在`src/config/<机器人>/*supermimic_config.py`的`algo`与`runner`段声明实际训练配方；本目录只维护共享字段定义、通用默认、校验与算法实现。CLI显式覆盖已加载配置，新增运行预算不进入任务语义指纹。
 
@@ -20,11 +24,11 @@ CUDA更新执行方式维护在`cuda_graph.py`，由本项目已有独立性能�
 
 [XMimic@8f7693f](https://github.com/nico-bohlinger/xmimic/blob/8f7693f96ca02c49f11dcc98cd14cf03f45df2fa/xmimic/algorithm.py#L465) 使用JAX的`jit/lax.scan`整体迭代编译，提供减少Python调度的工程参照，不作为本项目PyTorch更新图的直接实现。InstantTrack的异步世界模型／critic更新会改变读取网络的时序，本次不采用；参考项目的速度和效果不代表本项目已经复现。
 
-`supermimic_moe_velocity_v1` 按用户确认的 Go2 盲（本体感知）速度跟踪路线实现：算法沿用 SuperMimic，actor 采用 `go2_rl_gym` 的混合专家网络，其余训练机制对齐指定参考实现。
+`supermimic_moe_payload_v1` 按 Go2 盲（本体感知）速度跟踪和在线载荷辨识路线实现：算法沿用 SuperMimic，actor 采用混合专家网络并增加历史载荷估计器，其余训练机制对齐指定参考实现。
 
 - 训练机制参考 [Zhengtianjin/go2-supermimic](https://github.com/Zhengtianjin/go2-supermimic/tree/d9eee9b3f248e5300e636c433255db2c1c3e086a)，已实读固定提交的 `supermimic/{train,world_model,state,buffer,imagine,driver}.py`。本目录按职责平铺对应模块：`world_model.py`（`RunningNorm`／`WorldModel`）、`policy.py`（混合专家 actor 与 critic）、`buffer.py`、`imagine.py`、`learner.py`、`runner.py`；驱动器装配留在任务侧 `src/tasks/locomotion/go2_supermimic/rl/driver.py`。
 - actor 结构参考 [wty-yy/go2_rl_gym](https://github.com/wty-yy/go2_rl_gym/tree/30e74dc507bec7a642a8c98be26081f2c6f0822d)，已实读 `rsl_rl/rsl_rl/modules/{utils,actor_critic_moe_cts}.py`、`algorithms/ac_moe_cts.py`、`legged_gym/utils/exporter.py`。
-- `MoeActor` 在参考MoE拓扑上增加显式速度估计：完整五帧47维历史经ELU骨干(512,256)得到8×128，分组1×1卷积每专家输出32+3=35维；Softmax融合后仅对前32维潜特征做L2归一化，后3维估计当前机身系xyz线速度（m/s）。按潜特征、速度、独立归一化当前帧拼接为82维，经ELU MLP(512,256,128)输出12维未缩放动作。
+- `MoeActor` 在参考MoE拓扑上增加显式速度估计；载荷主线改为完整20帧历史，经 GRU 估计载荷质量，再将32维潜特征、3维机身线速度、当前帧和归一化质量拼接，经 ELU MLP 输出12维未缩放动作。旧五帧布局只保留作历史兼容说明。
 - 历史与当前帧使用两套独立 `RunningNorm`，门控输入为归一化后的完整历史。这是本项目在指定参考的统计归一化上适配 MoE 输入的方案；`go2_rl_gym` 源码使用固定观测缩放，不能将两套运行统计描述为其原有机制。
 - 借用MoECTS学生网络的共享骨干与门控结构，不引入教师、蒸馏或门控负载均衡。actor在原想象负回报上增加真实回放同一时刻的速度MSE，`velocity_loss_coef=1.0`；保持潜特征和预测速度的完整策略梯度，标签detach，二者使用同一actor优化器。
 - 速度监督参考[DreamWaQ v2](https://arxiv.org/html/2301.10602v2) §II-C公式(6)与[HIMLoco@ef289ac](https://github.com/InternRobotics/HIMLoco/blob/ef289acaa62795009363b7b819c9186690630441/rsl_rl/rsl_rl/modules/him_estimator.py#L64-L108)的潜特征／速度分离归一化。这里仍采用MoE和SuperMimic BPTT，不迁入其VAE／对比目标或PPO，不宣称复现其效果。旧32维MoE权重无法直接载入，已删除失效的`load_pretrained`映射。
@@ -35,9 +39,9 @@ CUDA更新执行方式维护在`cuda_graph.py`，由本项目已有独立性能�
 - lambda-return 保留参考 `surv[t+1]/clamp(surv[t],1e-6)` 的低存活数值语义；critic 每个 epoch 按 `n//critic_minibatches` 分片，余数按来源丢弃。非有限梯度跳过对应优化器更新；`nonfinite_steps` 依来源统计模型及 actor，critic 另用 `critic_skipped` 记录。非有限日志值省略并报告跳过计数，不改变终端版式。
 - 护栏每50轮判定一次，按来源对发生过任何reset的step求失败绝对数量均值，包含只有超时而跌倒数为0的reset step；没有reset的step不进入分母。依据 MjLab1.6 `manager_based_rl_env.py:434,471,614` 和 `termination_manager.py:95`，每step清空`extras["log"]`，仅reset路径输出终止统计。该值以 `guard/falls_per_reset_step` 记录。
 - `load(path, continue_run=False, reset_critic=False)` 默认热启动并从第0轮重新计时；继续训练保留迭代号。模型形状变化时保留新构造的模型，策略更新推迟至至少1500轮；critic形状变化或显式重置时，actor冻结至策略更新起点之后500轮。只恢复已载入网络的同形状、同类型优化器，Muon权重衰减也须一致；不恢复回放、仿真、RNG、护栏学习率缩放或旧预热排期。
-- MoE检查点和部署格式为 `supermimic_moe_velocity_v1`／`supermimic_moe_velocity_policy_v1`；actor形状不兼容时拒绝热启动。任务语义的继续训练检查由任务装配层负责，普通热启动允许任务语义变化。短流程验证不代表速度跟踪已收敛。
+- 载荷主线检查点和部署格式为 `supermimic_moe_payload_v1`／`supermimic_moe_payload_policy_v1`；actor形状不兼容时拒绝热启动。任务语义的继续训练检查由任务装配层负责，普通热启动允许任务语义变化。短流程验证不代表速度跟踪已收敛。
 
-盲性边界：部署只输入五帧本体观测，速度由图内网络显式估计；训练用真实速度仅用于监督，不进入actor前向。地形、摩擦和COM等真值仍只用于世界模型与critic。速度标签从真实回放当前状态转换为body系，不使用世界模型想象速度作为标签。外部成绩不代表本组合已验证的效果。
+盲性边界：部署只输入20帧本体观测，速度和载荷由图内历史网络估计；训练用真实速度和质量仅用于监督，不进入 actor 前向。地形、摩擦、COM 和真实 body mass 仍只用于世界模型、估计器监督与离线评测。外部成绩不代表本组合已验证的效果。
 
 ## 与参考实现的有意差异
 

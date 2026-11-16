@@ -29,7 +29,7 @@ def deployment_metadata(cfg, *, spec_hash: str, algorithm) -> dict:
     width = 47 if phase_enabled else 45
     command_frame = f"{cfg.reward.tracking_linear_frame}_xy_world_yaw"
     return {
-        "spec_hash": spec_hash, "algorithm": "moe_history_encoder",
+        "spec_hash": spec_hash, "algorithm": "supermimic_payload_adaptation",
         "inference_action": "deterministic_mean",
         "input_shape": [None, width * cfg.env.num_obs_history],
         "observation_dim": width, "history_length": cfg.env.num_obs_history,
@@ -51,15 +51,18 @@ def deployment_metadata(cfg, *, spec_hash: str, algorithm) -> dict:
         "command_frame": command_frame,
         "observation_semantics": ("blind_proprioception_and_heading_velocity_command" if cfg.reward.tracking_linear_frame == "heading"
                                   else "blind_proprioception_and_body_xy_world_yaw_command"),
-        "history_encoder": {"type": "mixture_of_experts", "input": "five_frame_blind_history",
+        "history_encoder": {"type": "mixture_of_experts", "input": "twenty_frame_blind_history",
                             "latent_dim": int(algorithm.moe_latent_dim),
                             "velocity_dim": 3, "encoded_dim": int(algorithm.moe_latent_dim) + 3,
                             "latent_normalization": "l2_after_mixture", "velocity_normalization": "none",
                             "experts": int(algorithm.moe_expert_num),
                             "gate": "softmax_over_experts",
                             "current_frame_fused_with_latent": True},
-        "actor_input_dim": int(algorithm.moe_latent_dim) + 3 + width,
-        "actor_input_order": "latent_body_velocity_current_frame",
+        "actor_input_dim": int(algorithm.moe_latent_dim) + 3 + width + 1,
+        "actor_input_order": "latent_body_velocity_current_frame_estimated_payload_mass",
+        "embodiment_estimation": {"type": "gru_history_encoder", "output": "payload_mass_kg",
+                                  "range": [0.0, float(algorithm.embodiment_max_kg)],
+                                  "input": "causal_twenty_frame_proprioception_only"},
         "velocity_input": "estimated_current_body_linear_velocity",
         "velocity_estimation": {"dimension": 3, "frame": "body", "time": "current", "units": "m/s",
                                 "components": ["vx", "vy", "vz"], "supervision": "same_time_real_state_mse"},
@@ -78,8 +81,8 @@ def deployment_metadata(cfg, *, spec_hash: str, algorithm) -> dict:
 
 def checkpoint_actor(checkpoint: dict):
     """只从检查点装配actor；部署不分任务策略之外的世界模型与critic。"""
-    if not isinstance(checkpoint, dict) or checkpoint.get("format") != "supermimic_moe_velocity_v1":
-        raise ValueError("Incompatible SuperMimic velocity-policy checkpoint format")
+    if not isinstance(checkpoint, dict) or checkpoint.get("format") != "supermimic_moe_payload_v1":
+        raise ValueError("Incompatible SuperMimic payload-policy checkpoint format")
     if not isinstance(checkpoint.get("config"), dict) or not isinstance(checkpoint.get("spec"), dict):
         raise ValueError("Checkpoint is missing the algorithm configuration or task specification")
     if any(not torch.isfinite(value).all() for value in checkpoint["actor"].values()):
@@ -92,8 +95,8 @@ def checkpoint_actor(checkpoint: dict):
     algorithm = SuperMimicConfig(**checkpoint["config"])
     if spec.observation_dim not in (45, 47):
         raise ValueError(f"Unsupported Go2 policy observation dimension: {spec.observation_dim}")
-    if spec.history_length != 5:
-        raise ValueError(f"Unsupported Go2 policy history length: {spec.history_length}")
+    if spec.history_length != 20 or spec.model_id != "supermimic_moe_payload_v1":
+        raise ValueError(f"Unsupported payload-adaptive Go2 policy specification: {spec.model_id}/{spec.history_length}")
     # 相位开关决定末尾两列；离线策略装配不创建仿真器。
     terms = Go2ReferenceTaskModel.observation_term_dims + ((2,) if spec.observation_dim == 47 else ())
     actor = make_actor(spec, algorithm, terms)
@@ -107,7 +110,7 @@ def export_checkpoint(checkpoint_path: str | Path, directory: str | Path, *, ite
     if not path.is_file():
         raise FileNotFoundError(f"Checkpoint file not found: {path}")
     checkpoint = torch.load(path, map_location="cpu", weights_only=False)
-    if not isinstance(checkpoint, dict) or checkpoint.get("format") != "supermimic_moe_velocity_v1":
+    if not isinstance(checkpoint, dict) or checkpoint.get("format") != "supermimic_moe_payload_v1":
         raise ValueError(f"Not a SuperMimic checkpoint: {path}")
     execution = checkpoint.get("execution", {})
     if not isinstance(execution, dict):

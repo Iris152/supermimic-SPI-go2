@@ -25,7 +25,7 @@ from .reference_state import (
     ROBOT_STATE, VELOCITY_HEADING, body_planar_velocity, body_vertical_velocity, tracking_velocity, yaw_rotate_inverse,
 )
 from .state_spec import (
-    COMMAND_TIMER, CONTEXT_ENCODER_BIAS,
+    COMMAND_TIMER, CONTEXT_DIM, CONTEXT_ENCODER_BIAS, CONTEXT_PAYLOAD_MASS,
     FOOT_NAMES, PREVIOUS_ACTION, PREVIOUS_PREVIOUS_ACTION, ELAPSED_TIME, AIR_TIME, CONTACT, CONTACT_TIME, COMMAND_OVERRIDE,
     HEADING_TARGET, STANDING, FORWARD, MEMORY_DIM, JOINT_NAMES,
 )
@@ -51,7 +51,7 @@ class Go2ReferenceTaskModel:
                              FORCE_PHYSICAL_DIM if self.force_rewards else LEGACY_PHYSICAL_DIM)
         self.auxiliary = slice(AUXILIARY.start, self.physical_dim)
         self.root_quat = slice(self.physical_dim, self.physical_dim + 4)
-        self.model_input_dim = self.physical_dim + 114
+        self.model_input_dim = self.physical_dim + 115
         self.dynamics = ResidualDynamics(self.dt, cfg.control.decimation)
         self.kinematics = Go2Kinematics(device=self.device)
         self.observation_term_dims = type(self).observation_term_dims + ((2,) if cfg.experiment.actor_phase else ())
@@ -88,13 +88,14 @@ class Go2ReferenceTaskModel:
                               "go2_reference_state70_pose3_motion_force_leg_aux49_v6" if self.leg_collision else
                               "go2_reference_state70_pose3_motion_force_aux48_v5" if self.force_rewards else
                               "go2_reference_state70_pose3_motion_aux24_v4"),
-                   "dynamics": "blinkmimic_residual_fk_quaternion_v1"}
+                   "dynamics": "blinkmimic_residual_fk_quaternion_payload_v2"}
         self.semantic_hash = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
         version = "v7" if self.him_rewards else "v6" if self.leg_collision else "v5" if self.force_rewards else "v4"
         self.spec = AlgorithmSpec(self.physical_dim + 4, self.physical_dim - 45, 12, sum(self.observation_term_dims),
-                                  cfg.env.num_critic_obs, 26, MEMORY_DIM, 3,
-                                  f"go2_reference_velocity_{version}_residual_fk_v1:" + self.semantic_hash,
-                                  model_id="supermimic_moe_velocity_v1")
+                                  cfg.env.num_critic_obs, CONTEXT_DIM, MEMORY_DIM, 3,
+                                  f"go2_reference_velocity_{version}_residual_fk_payload_v2:" + self.semantic_hash,
+                                  history_length=cfg.env.num_obs_history,
+                                  model_id="supermimic_moe_payload_v1")
 
     def _semantic_config(self) -> dict:
         """以当前任务配置建立语义指纹，运行时预算不改变任务定义。"""
@@ -178,21 +179,32 @@ class Go2ReferenceTaskModel:
         return torch.cat((state.physical[:, ROBOT_STATE], state.physical[:, self.auxiliary]), -1)
 
     @staticmethod
-    def simulation_context(state: TaskState) -> Tensor:
+    def simulation_context(state: TaskState, *, include_payload=False, embodiment_hat: Tensor | None = None) -> Tensor:
         # MjLab位置动作还会减去encoder bias，因此它同时属于动力学和价值条件。
-        return torch.cat((state.context[:, :1], state.context[:, CONTEXT_COM],
-                          state.context[:, CONTEXT_ENCODER_BIAS]), -1)
+        context = torch.cat((state.context[:, :1], state.context[:, CONTEXT_COM],
+                             state.context[:, CONTEXT_ENCODER_BIAS]), -1)
+        if include_payload:
+            mass = (state.context[:, CONTEXT_PAYLOAD_MASS] if embodiment_hat is None
+                    else embodiment_hat.reshape(-1))
+            context = torch.cat((context, mass[:, None]), -1)
+        return context
 
-    def model_input(self, state: TaskState, action: Tensor) -> Tensor:
+    def model_input(self, state: TaskState, action: Tensor, embodiment_hat: Tensor | None = None) -> Tensor:
         return torch.cat((self.physical_features(state), action, state.memory[:, PREVIOUS_ACTION],
-                          self.simulation_context(state), self.terrain_scan(state)), -1)
+                          self.simulation_context(state, include_payload=True, embodiment_hat=embodiment_hat),
+                          self.terrain_scan(state)), -1)
 
     def supervised_model_input(self, state: TaskState, action: Tensor, recorded: TaskState) -> Tensor:
         """参考监督使用记录pose处的地形relief，加上自回归预测的机身高度。"""
         recorded_relief = (self.terrain_scan(recorded) - recorded.physical[:, HEIGHT]).half().float()
         scan = recorded_relief + state.physical[:, HEIGHT]
         return torch.cat((self.physical_features(state), action, state.memory[:, PREVIOUS_ACTION],
-                          self.simulation_context(state), scan), -1)
+                          self.simulation_context(state, include_payload=True), scan), -1)
+
+    @staticmethod
+    def embodiment_mass(state: TaskState) -> Tensor:
+        """训练监督标签：相对名义Go2质量的载荷kg，仅由任务侧采集使用。"""
+        return state.context[:, CONTEXT_PAYLOAD_MASS]
 
     def privileged(self, state: TaskState) -> Tensor:
         phase = 2 * torch.pi * gait_phase(state, self.dt, self.cfg.reward.gait.period)

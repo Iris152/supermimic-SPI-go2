@@ -43,6 +43,11 @@ class Go2ReferenceCfg(BaseConfig):
         moe_latent_dim: int = 32  # 另附3维当前机身线速度，不参与潜特征L2归一化。
         velocity_loss_coef: float = 1.0  # 真实同一时刻机身线速度的MSE监督权重。
 
+        embodiment_max_kg: float = 10.0
+        embodiment_supervision_coef: float = 1.0
+        embodiment_dynamics_coef: float = 0.25
+        embodiment_dynamics_warmup_updates: int = 100
+
         # ---------- 优化与排期 ----------
         learning_rate: float = 4e-4
         actor_lr_scale: float = 4.0
@@ -78,7 +83,7 @@ class Go2ReferenceCfg(BaseConfig):
         scene_extent = 2.0
         seed = 0
         episode_length_s = 20.0
-        num_obs_history = 5
+        num_obs_history = 20
         history_size = num_obs_history
         num_observations = 47
         num_obs = num_observations * num_obs_history
@@ -225,6 +230,15 @@ class Go2ReferenceCfg(BaseConfig):
         roll_friction_range = (1e-5, 5e-3)
         encoder_bias_range = (-0.015, 0.015)
         com_range = {"x": (-0.025, 0.025), "y": (-0.025, 0.025), "z": (-0.03, 0.03)}
+
+    class payload:
+        """训练时在base质心随机化点载荷，并以固定增量制造episode内突变。"""
+
+        enabled = True
+        initial_mass_range_kg = (0.0, 5.0)
+        shock_increment_kg = 5.0
+        shock_probability = 0.5
+        shock_steps = (100, 150, 200, 250, 300)
 
     class commands:
         """HIM采样及heading反馈；新奖励评价body平移与world yaw。"""
