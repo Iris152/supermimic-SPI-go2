@@ -52,15 +52,27 @@ def load_playback_source(task_id: str, checkpoint_file: str | Path) -> PlaybackS
         raise ValueError("Task snapshot is missing spec_hash or geometry_hash metadata")
     cfg = configuration_for_settings(settings)
     sections = set(cfg.to_dict()) - {"init_member_classes", "to_dict"}
+    checkpoint = torch.load(path, map_location="cpu", weights_only=False)
+    checkpoint_format = checkpoint.get("format") if isinstance(checkpoint, dict) else None
+    legacy_velocity = checkpoint_format == "supermimic_moe_velocity_v1"
+    if legacy_velocity:
+        # Original quadruped_lab checkpoints use a five-frame actor. The current
+        # transition adapter maintains twenty frames; playback feeds the suffix.
+        sections.discard("payload")
     if not sections.issubset(settings):
         raise ValueError("Playback requires all task configuration sections")
     apply_settings(cfg, settings, replace_mappings=True)
+    if legacy_velocity:
+        cfg.env.num_obs_history = 20
+        cfg.env.history_size = 20
+        cfg.env.num_obs = cfg.env.num_observations * cfg.env.num_obs_history
     validate_config(cfg)
     if cfg.terrain.mode != TASK_MODES[task_id]:
         raise ValueError("Playback task terrain mode differs from the saved configuration")
     # 与训练保持相同的可信文件约定；只把所需策略装配到目标设备。
-    checkpoint = torch.load(path, map_location="cpu", weights_only=False)
-    if not isinstance(checkpoint, dict) or checkpoint.get("format") != "supermimic_moe_payload_v1":
+    if not isinstance(checkpoint, dict) or checkpoint.get("format") not in (
+        "supermimic_moe_payload_v1", "supermimic_moe_velocity_v1",
+    ):
         raise ValueError("Incompatible SuperMimic checkpoint format")
     task_metadata = checkpoint.get("go2_task")
     if (not isinstance(task_metadata, dict) or not isinstance(task_metadata.get("curriculum"), dict)
@@ -85,17 +97,32 @@ def build_playback_policy(source: PlaybackSource, adapter) -> torch.nn.Module:
         raise ValueError("Playback configuration changed unsupported task semantics")
     if source.snapshot["geometry_hash"] != adapter.surface.geometry_hash:
         raise ValueError("Playback terrain geometry differs from the saved task")
-    original_cfg = deepcopy(source.cfg)
-    original_task = Go2ReferenceTaskModel(original_cfg, adapter.task.default_joint_pos, adapter.task.joint_limits,
-                                         adapter.surface, device=adapter.device)
     checkpoint = source.checkpoint
-    if checkpoint["spec"] != asdict(original_task.spec) or checkpoint["spec_hash"] != original_task.spec.hash:
-        raise ValueError("Checkpoint task spec does not match the saved configuration and current robot")
+    saved_spec = checkpoint["spec"]
+    if checkpoint["format"] == "supermimic_moe_payload_v1":
+        original_cfg = deepcopy(source.cfg)
+        original_task = Go2ReferenceTaskModel(original_cfg, adapter.task.default_joint_pos, adapter.task.joint_limits,
+                                             adapter.surface, device=adapter.device)
+        if saved_spec != asdict(original_task.spec) or checkpoint["spec_hash"] != original_task.spec.hash:
+            raise ValueError("Checkpoint task spec does not match the saved configuration and current robot")
+        spec = original_task.spec
+        observation_term_dims = original_task.observation_term_dims
+    else:
+        # Legacy baseline weights are actor-only compatible with the same blind
+        # observation layout; their 5-frame task-state/model semantics are unused.
+        from agents.supermimic.interfaces import AlgorithmSpec
+
+        spec = AlgorithmSpec(**saved_spec)
+        if (spec.model_id != checkpoint["format"] or spec.observation_dim != source.cfg.env.num_observations
+                or spec.action_dim != adapter.task.spec.action_dim):
+            raise ValueError("Legacy checkpoint observation or action layout is incompatible with Go2 playback")
+        observation_term_dims = Go2ReferenceTaskModel.observation_term_dims + (
+            (2,) if spec.observation_dim == 47 else ()
+        )
     policy_config = algorithm_config(source.cfg)
     if asdict(SuperMimicConfig(**checkpoint["config"])) != asdict(policy_config):
         raise ValueError("SuperMimic checkpoint configuration mismatch")
-    policy = make_actor(original_task.spec, policy_config,
-                        observation_term_dims=original_task.observation_term_dims).to(adapter.device)
+    policy = make_actor(spec, policy_config, observation_term_dims=observation_term_dims).to(adapter.device)
     weights = checkpoint["actor"]
     for name, tensor in weights.items():
         if not isinstance(tensor, torch.Tensor) or not torch.isfinite(tensor).all():

@@ -228,7 +228,12 @@ def make_playback(task_id, *, checkpoint_file=None, agent="trained", num_envs=No
         @torch.no_grad()
         def policy(observations):
             if model is not None:
-                return model(observations["history"])
+                history = observations["history"]
+                # Pre-payload quadruped_lab baselines were trained with five
+                # frames; current playback keeps a twenty-frame ring buffer.
+                if history.shape[1] != model.history_length:
+                    history = history[:, -model.history_length:]
+                return model(history)
             shape = (adapter.num_envs, adapter.task.spec.action_dim)
             if agent == "zero":
                 return torch.zeros(shape, device=adapter.device)
