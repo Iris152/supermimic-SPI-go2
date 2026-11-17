@@ -8,6 +8,7 @@
 
 - 训练环境的名义 Go2 base body 质量作为零点，启动时额外载荷在 0–5 kg 均匀采样。每个回合以 0.5 概率在第 100、150、200、250 或 300 个控制步增加 5 kg，因此训练见到 0–10 kg 的载荷范围。
 - actor 使用 20 帧、45/47 维本体观测历史。独立 GRU estimator 输出 0–10 kg 的载荷估计；MoE actor 将估计质量与历史潜特征、速度估计和当前观测一起用于动作生成。策略推理路径没有仿真 body mass 或 `TaskState.context` 输入。
+- Go2 关节位置执行器采用 PD 增益：hip/thigh/calf 的 `Kp=(20,20,40)`、`Kd=(1,1,2)`；控制 decimation 为 4，物理步长 0.005 s，策略控制周期为 0.02 s。两个 SuperMimic 训练快照的这些增益相同。
 - 可微 Go2 世界模型以估计质量作为动力学条件。在训练估计器时冻结世界模型，对质量稳定的回放转移计算可微单步物理状态残差；质量突变附近仍使用历史载荷标签监督，避免把跨突变转移误判成固定参数动力学。
 - SuperMimic 的 imagination 从真实回放历史启动，沿可微世界模型展开 24 步。每个想象步都由估计质量条件化动力学，actor 通过 imagined returns 学习相应动作；质量估计值对想象状态转移 detach，避免策略奖励梯度扭曲质量标定。当前动力学一致性约束只使用窗口首个稳定转移，后续多步残差尚未加入。
 - 物理载荷写入 MuJoCo-Warp 的 base body mass 数组并重算常量。该阶段将负载近似为位于 base body 质心的点质量，未单独建立有偏移的负载刚体或缩放惯量；仿真库也会对此近似发出提醒。
@@ -25,6 +26,10 @@
 | 最后一轮 world model loss | 0.3228 |
 | 最后一轮失败次数 | 0 |
 | 最终检查点 | `logs/supermimic/go2_supermimic/2026-11-17_00-54-51_769213_payload-s1-1024/model_3000.pt` |
+
+原始基线的 TensorBoard 曲线来自 1,000 → 5,000 → 20,000 轮的 warm-start 链，使用 64 个环境；载荷自适应实验使用 1,024 个环境训练 3,000 轮。两者训练预算和并行环境数量不同，曲线适合观察各自收敛趋势，不应视为严格同预算对照。
+
+![Go2 SuperMimic baseline and payload-adaptive training curves](figures/go2_supermimic_training_curves.png)
 
 训练从第 500 轮起每 500 轮保存检查点；TensorBoard 事件文件、ONNX 策略和完整任务配置也在同一运行目录。一次 2 轮非图化 smoke run 和一次 CUDA Graph smoke run 也都通过。后续用最终 checkpoint 实际完成了恢复加载和额外一轮训练。
 
