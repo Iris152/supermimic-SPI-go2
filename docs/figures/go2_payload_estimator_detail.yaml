@@ -1,0 +1,79 @@
+# Training-path zoom-in; the overview figure carries the deployment branch.
+figure:
+  id: go2-payload-estimator-detail
+  venue: cvpr
+  width: double
+  font: times
+  pptx_app: wps
+  pad_top: 3
+  pad_bottom: 20
+
+roles:
+  core: orange.light
+  ours: orange.pale
+  encoder: blue.light
+  temporal: gold.light
+  loss: red.soft
+  input: grey.light
+  neutral: grey.pale
+
+layout: col
+gap: 6
+
+panels:
+  - id: training_path
+    frame: none
+    body:
+      - {id: training_title, shape: text, text: "Training: labels and physics teach the mass GRU", size: 8.0, bold: true}
+      - row:
+          gap: 14
+          align: center
+          body:
+            - {id: history, shape: parallelogram, text: "20-frame history\n$H_t$", role: temporal}
+            - {id: estimator, shape: trapezoid, text: "GRU mass\nestimator", role: core}
+            - {id: estimate, shape: box, text: "Mass estimate\n$\\hat m_t$", role: ours}
+            - {id: model, shape: box, text: "Frozen model\n$F_\\theta(s_t,a_t,\\hat m_t)$", role: encoder}
+            - {id: objective, shape: box, text: "Combined loss\n$L_{sup}+0.25wL_{dyn}$", role: loss}
+            - {id: update, shape: box, text: "Update GRU\nweights only", role: core}
+      - row:
+          gap: 8
+          align: center
+          body:
+            - {id: supervision, shape: box, text: "$L_{sup}$: mass label $m_t$", role: input}
+            - {id: consistency, shape: box, text: "$L_{dyn}$: model residual", role: input}
+            - {id: mask, shape: box, text: "Mask load-change transitions", role: neutral}
+
+edges:
+  - {from: history, to: estimator, route: straight}
+  - {from: estimator, to: estimate, route: straight}
+  - {from: estimate, to: model, route: straight}
+  - {from: model, to: objective, route: straight}
+  - {from: objective, to: update, route: straight}
+
+legend:
+  corner: sw
+  dir: row
+  items:
+    - {text: "forward data flow", color: "#000000", kind: arrow}
+
+symbols:
+  "H_t": {meaning: "latest twenty-frame proprioceptive history", defined_in: figure, tex: "$H_t$"}
+  "\\hat m_t": {meaning: "estimated added payload mass", defined_in: caption, tex: "$\\hat m_t$"}
+  "m_t": {meaning: "simulator mass label used during training only", defined_in: figure, tex: "$m_t$"}
+  "L_{dyn}": {meaning: "stable-transition physical-state residual", defined_in: caption, tex: "$L_{dyn}$"}
+  "L_{sup}": {meaning: "supervised mass-label loss", defined_in: caption, tex: "$L_{sup}$"}
+  "w": {meaning: "warm-up weight for the dynamics loss", defined_in: caption, tex: "$w$"}
+  "F_\\theta": {meaning: "differentiable Go2 dynamics model with frozen weights", defined_in: caption, tex: "$F_\\theta$"}
+  "s_t": {meaning: "recorded physical state before the transition", defined_in: caption, tex: "$s_t$"}
+  "a_t": {meaning: "recorded action during the transition", defined_in: caption, tex: "$a_t$"}
+  "s_{t+1}": {meaning: "recorded next physical state", defined_in: caption, tex: "$s_{t+1}$"}
+
+caption: >-
+  \textbf{Mass GRU training uses labels and physics.} History $H_t$ gives
+  estimate $\hat m_t$, which conditions frozen differentiable model
+  $F_\theta(s_t,a_t,\hat m_t)$. $L_{sup}$ compares estimated mass with
+  training label $m_t$; $L_{dyn}$ is normalized next-state residual against
+  $s_{t+1}$. The weighted sum applies $0.25w$ to $L_{dyn}$ and updates the GRU
+  only. Although $F_\theta$ weights stay fixed, gradients through its mass
+  input train the estimator. Load-change transitions are masked from
+  $L_{dyn}$. Black arrows show forward computation.

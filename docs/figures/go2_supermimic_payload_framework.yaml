@@ -1,0 +1,116 @@
+figure:
+  id: go2-supermimic-payload-framework
+  venue: cvpr
+  width: double
+  font: times
+  pptx_app: wps
+  pad_top: 3
+  pad_bottom: 5
+
+roles:
+  core: orange.light
+  ours: orange.pale
+  encoder: blue.light
+  backbone: blue.pale
+  temporal: gold.light
+  memory: red.light
+  loss: red.soft
+  decoder: green.light
+  input: grey.light
+  neutral: grey.pale
+
+layout: col
+gap: 7
+
+panels:
+  - id: baseline
+    title: "(a) Original SuperMimic: imagined policy learning"
+    title_align: left
+    frame: none
+    body:
+      - row:
+          gap: 6
+          align: center
+          body:
+            - {id: base_data, shape: parallelogram, text: "Go2 replay", role: input}
+            - group:
+                id: base_training
+                frame: dashed
+                gap: 5
+                pad: 6
+                body:
+                  - {id: base_fit, shape: box, text: "8-step supervised fit", role: loss}
+                  - {id: base_wm, shape: box, text: "Differentiable world model", role: encoder}
+                  - {id: base_moe, shape: box, text: "Blind MoE\n5-frame / 8 experts", role: backbone}
+            - {id: base_roll, shape: box, text: "World-model imagination · 32 steps", role: temporal}
+            - {id: base_update, shape: box, text: "Actor BPTT / critic update", role: decoder}
+
+  - id: extension
+    frame: none
+    body:
+      - {id: ext_title, shape: text, text: "(b) Added mass GRU", size: 8.5, bold: true}
+      - row:
+          gap: 3
+          align: center
+          body:
+            - {id: ext_data, shape: parallelogram, text: "Go2 replay\n+ proprio history", role: input}
+            - group:
+                id: ext_modules
+                frame: region
+                frame_color: orange.deep
+                fill: orange.pale
+                gap: 5
+                pad: 6
+                body:
+                  - {id: ext_fit, shape: box, text: "8-step supervised fit", role: loss}
+                  - {id: ext_wm, shape: box, text: "Differentiable world model", role: encoder}
+                  - {id: ext_moe, shape: box, text: "Existing MoE encoder", role: backbone}
+                  - {id: ext_gru, shape: box, text: "NEW · 20-frame mass GRU", role: core}
+            - {id: ext_consumer, shape: box, text: "Mass estimate conditions\nactor + model", role: ours}
+            - {id: ext_roll, shape: box, text: "World-model imagination · 24 steps", role: temporal}
+            - {id: ext_update, shape: box, text: "Actor BPTT / critic update", role: decoder}
+
+  - id: deployment
+    title: "(c) Deployment: no simulator mass enters the policy"
+    title_align: left
+    frame: none
+    body:
+      - row:
+          gap: 4
+          align: center
+          body:
+            - {id: deploy_before, shape: image, w: 27, h: 20, caption: "Before load", src: go2_payload_before.png}
+            - {id: deploy_hist, shape: framestrip, pattern: "..####", cell: 6, cellgap: 1, caption: "History $H_t$", role: temporal}
+            - {id: deploy_encoders, shape: box, text: "Parallel encoders\nMoE + mass GRU", role: core}
+            - {id: deploy_actor, shape: trapezoid, text: "Mass-conditioned\nactor", role: decoder}
+            - {id: deploy_pd, shape: box, text: "PD control", role: neutral}
+            - {id: deploy_after, shape: image, w: 27, h: 20, caption: "After +5 kg", src: go2_payload_after.png}
+
+edges:
+  - {from: base_data, to: base_fit}
+  - {from: base_fit, to: base_wm}
+  - {from: base_data, to: base_moe, color: blue.deep}
+  - {from: base_wm, to: base_roll, color: blue.deep}
+  - {from: base_moe, to: base_roll, color: blue.deep}
+  - {from: base_roll, to: base_update}
+  - {from: ext_data, to: ext_modules}
+  - {from: ext_modules, to: ext_consumer, color: orange.deep}
+  - {from: ext_consumer, to: ext_roll}
+  - {from: ext_roll, to: ext_update}
+  - {from: deploy_before, to: deploy_hist}
+  - {from: deploy_hist, to: deploy_encoders}
+  - {from: deploy_encoders, to: deploy_actor, color: orange.deep}
+  - {from: deploy_actor, to: deploy_pd}
+  - {from: deploy_pd, to: deploy_after}
+
+symbols:
+  "H_t": {meaning: "latest twenty-frame proprioceptive history", defined_in: figure, tex: "$H_t$"}
+
+caption: >-
+  \textbf{Payload adaptation adds a mass estimator to SuperMimic.} (a) Replay
+  fits the model; blind MoE and model support 32-step imagined updates. Actor
+  BPTT uses velocity MSE; critic uses lambda returns. (b) A 20-frame GRU
+  estimate conditions actor and dynamics during 24-step imagination. (c)
+  Deployment keeps history, encoders, actor and PD; simulator mass, model and
+  optimizer are absent. Orange marks the GRU, blue retained networks, green
+  policy updates. Reference: 5 frames; this run: 20. Structural comparison.

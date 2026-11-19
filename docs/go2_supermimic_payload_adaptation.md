@@ -1,55 +1,165 @@
-# Go2 SuperMimic 在线载荷辨识实验
+# Go2 SuperMimic + 在线动力学参数辨识：完整流程与实验记录
 
-## 目标与论文依据
+## 1. 先用一句话说明这套方案
 
-本实验验证：Go2 按固定前进速度行走时，在机身上突然增加 5 kg 载荷，策略仅根据因果本体历史估计变化并恢复速度跟踪。参考论文是 [Rapid Embodiment Adaptation for Quadrupedal Locomotion](https://arxiv.org/abs/2608.01506)。论文使用历史适应器从约 0.4 s 的运动历史估计身体参数，再把估计参数送入条件化策略；本文的估计对象聚焦在 Go2 机身载荷。论文没有使用 SuperMimic 可微世界模型做参数辨识，因此这里的世界模型一致性项属于本项目扩展，下面的实验数字也只代表本地仿真结果。
+这套方案把“突然增加 5 kg 后仍要保持速度跟踪”看成一个部分可观测控制问题：机器人不能直接读取当前载荷，只能从最近约 0.4 s 的本体运动历史中推断附加载荷，再把推断结果交给条件化策略。SuperMimic 的可微世界模型负责在训练期提供可反向传播的动力学一致性约束和想象轨迹；部署时不运行世界模型，也不在线更新网络权重，只用固定的 GRU、MoE actor 和 PD 控制器组成 20 ms 的前向闭环。
 
-## 实现
+![Go2 SuperMimic 与在线载荷辨识总框架](figures/go2_supermimic_payload_framework.png)
 
-- 训练环境的名义 Go2 base body 质量作为零点，启动时额外载荷在 0–5 kg 均匀采样。每个回合以 0.5 概率在第 100、150、200、250 或 300 个控制步增加 5 kg，因此训练见到 0–10 kg 的载荷范围。
-- actor 使用 20 帧、45/47 维本体观测历史。独立 GRU estimator 输出 0–10 kg 的载荷估计；MoE actor 将估计质量与历史潜特征、速度估计和当前观测一起用于动作生成。策略推理路径没有仿真 body mass 或 `TaskState.context` 输入。
-- Go2 关节位置执行器采用 PD 增益：hip/thigh/calf 的 `Kp=(20,20,40)`、`Kd=(1,1,2)`；控制 decimation 为 4，物理步长 0.005 s，策略控制周期为 0.02 s。两个 SuperMimic 训练快照的这些增益相同。
-- 可微 Go2 世界模型以估计质量作为动力学条件。在训练估计器时冻结世界模型，对质量稳定的回放转移计算可微单步物理状态残差；质量突变附近仍使用历史载荷标签监督，避免把跨突变转移误判成固定参数动力学。
-- SuperMimic 的 imagination 从真实回放历史启动，沿可微世界模型展开 24 步。每个想象步都由估计质量条件化动力学，actor 通过 imagined returns 学习相应动作；质量估计值对想象状态转移 detach，避免策略奖励梯度扭曲质量标定。当前动力学一致性约束只使用窗口首个稳定转移，后续多步残差尚未加入。
-- 物理载荷写入 MuJoCo-Warp 的 base body mass 数组并重算常量。该阶段将负载近似为位于 base body 质心的点质量，未单独建立有偏移的负载刚体或缩放惯量；仿真库也会对此近似发出提醒。
+总图直接对照了你给的原始 SuperMimic 框架：(a) 是原来的世界模型拟合、盲 MoE 策略和想象更新；(b) 保留这些模块，并新增一条质量 GRU 支路；(c) 是实际部署保留的前向控制闭环。质量辨识器不是替换世界模型或 actor 的新总控模块，而是并行读取同一段历史，输出一个同时送给 actor 和想象动力学模型的显式质量条件。
 
-## 正式训练
+![质量辨识器的训练信号与可微世界模型连接](figures/go2_payload_estimator_detail.png)
 
-训练配置为 [go2_payload_s1_4080.json](../logs/supermimic/configs/go2_payload_s1_4080.json)，运行配置快照为本次 run 下的 `task_config.json` 和 `params/*.yaml`。正式运行使用 RTX 4080 SUPER、1024 个并行环境、CUDA Graph、BF16 actor/world model/critic，训练 3000 轮，完整完成并保存了检查点。
+细图展开新增支路：GRU 从 20 帧历史估计附加载荷；真实质量标签提供直接监督；冻结的可微 Go2 世界模型根据估计质量预测稳定转移，预测误差再沿质量输入反传到 GRU。世界模型参数不更新，只有辨识器参数由这项残差训练。跨越加重事件的转移不用于动力学残差，但仍保留质量标签监督。
+
+## 2. 与 REA 论文的关系：哪些沿用了，哪些没有声称复现
+
+REA 的核心做法是先用随机化后的身体参数训练一个跨本体基础策略，再冻结这个策略，用历史适应器从短历史中监督估计身体参数；部署时只保留适应器和冻结的条件化策略。论文中的适应器输入历史 h_t，输出显式参数或隐变量，策略再根据当前观测和估计参数输出动作。论文主要用 LSTM、Transformer 和多种身体参数，论文本身没有 SuperMimic 的可微世界模型。
+
+本地实现保留了这个信息流，但范围更窄，也更适合当前 Go2 载荷实验：
+
+| 项目 | REA 论文 | 当前 Go2 实现 |
+|---|---|---|
+| 变化的身体参数 | 关节位置/力矩范围、trunk mass 等多种参数 | 只显式辨识相对名义 Go2 的附加载荷质量 m∈[0,10] kg |
+| 历史适应器 | LSTM + Transformer，输出显式或 latent embodiment | 独立 GRU(47,128) + MLP，输出标量 m_hat；另一条原有 MoE 历史编码器输出 z 和 v_hat |
+| 策略 | 条件化 base policy | 保留 MoE 的 z、v_hat 和当前观测，再拼接 m_hat/10 输出 12 维动作 |
+| 训练组织 | 基础策略训练和适应器训练是两个明确阶段 | 一个 iteration 内交替更新世界模型、辨识器、actor 和 critic；不是论文两阶段的逐字复现 |
+| 世界模型 | 未使用可微世界模型辨识参数 | 使用 8 步可微动力学模型；辨识器的稳定单步残差对 m_hat 反向传播 |
+| 部署 | 适应器和冻结 base policy 前向推理 | 只部署 GRU + MoE actor + PD；没有世界模型、critic、optimizer、oracle mass 或在线反向传播 |
+
+因此，本文的“参考 REA”表示采用其历史适应和条件化控制范式；本文的“SuperMimic + 在线辨识”表示在这个范式上增加可微动力学一致性训练，而不是声称复现论文的全部网络和实验设置。
+
+### 对照你给的原始框架：辨识器具体插在哪里
+
+原框架的主线是“回放数据训练可微世界模型；短历史进入 blind MoE actor；actor 与 world model 在想象轨迹中一起支持策略更新”。载荷版本保留了这条 SuperMimic 主线，并在历史输入处并联新增一个 GRU：原 MoE 分支继续生成历史潜变量和速度估计，新 GRU 分支把同样的本体历史映射为 `m_hat`，范围为 0–10 kg。两条支路在 actor 输入处汇合，因此策略既看原先的运动特征，也看显式的估计载荷。
+
+| 信息流位置 | 原始 SuperMimic 框架 | 本次载荷方案新增的部分 |
+|---|---|---|
+| 历史编码 | 5 帧 blind MoE，图中为 8 个专家 | 20 帧历史并行进入原 MoE 编码器和新增质量 GRU |
+| actor 输入 | MoE 的历史特征 | 保留原 MoE 的潜变量、速度估计和当前观测，再加归一化 `m_hat/10` |
+| 想象动力学 | world model 根据状态和动作展开轨迹 | 同一个可微 world model 额外以 `m_hat` 为动力学条件 |
+| GRU 训练 | 没有质量估计器 | 质量标签监督 + 冻结 world model 的稳定转移残差 |
+| 部署 | 历史编码器、actor、PD | MoE、质量 GRU、条件化 actor、PD；world model 和训练标签不部署 |
+
+所以新增 GRU 放在“本体历史进入策略”的位置，与 MoE 并行。它不替换策略，不直接输出关节目标，也不负责在线更新网络权重；它提供一个估计的身体参数，让已有的策略和可微动力学想象都能按当前载荷条件工作。
+
+`m_hat` 还有第二个消费者：SuperMimic imagination 每步用它条件化可微动力学模型。于是质量辨识不只靠“估计值要接近仿真标签”，还要让该质量能解释观测到的物理状态变化。其实现损失为 `L_id = 1.0 × L_sup + 0.25 × w × L_dyn`：`L_sup` 是质量标签 Smooth-L1，`L_dyn` 是冻结世界模型的稳定单步物理残差，`w` 在前 100 次辨识更新中线性 warm-up。此处冻结的是模型权重；梯度仍经过模型对质量输入的导数传回 GRU。actor 的想象回报路径对 `m_hat` 做 detach，避免策略奖励反向改写质量标定。
+
+这里的“在线”是推理期每个 20 ms 控制周期都用最新历史前向重估 `m_hat`，不是在机器人运行时更新 GRU/actor 权重。也不是把新 GRU 挂到旧 baseline checkpoint 上直接用：payload 模型增加了 GRU 参数和 actor 质量输入，本次 `resume: null` 从头联合训练世界模型、MoE actor、质量 GRU 和 critic。旧模型结构不能直接承接这个检查点。
+
+## 3. 仿真任务和信息边界
+
+仿真使用 Unitree Go2 平地速度跟踪任务。名义 Go2 base body 的质量作为零点；每个环境开始时额外载荷从 0–5 kg 均匀采样，回合中以 0.5 概率在控制步 100、150、200、250 或 300 之一再增加 5 kg，所以训练会覆盖 0–10 kg 的相对载荷。载荷通过 MuJoCo-Warp 的 `sim.model.body_mass` 原位修改，并调用 `sim.recompute_constants(RecomputeLevel.set_const)`；它近似为放在 base 质心处的点质量，没有单独建模安装偏心或惯量变化。
+
+策略每个控制周期看到的本体帧共 47 维：机身角速度 3、投影重力 3、12 个关节位置偏移、12 个关节速度、上一动作 12、速度指令 3、步态相位正余弦 2。历史按旧到新的顺序组成 `[B, 20, 47]`，20 个控制采样约为 0.4 s。历史中没有真实线速度、接触真值、仿真器质量或 `TaskState.context`。训练回放另外保存真实 `TaskState`、真实质量和 next state，仅用于世界模型、监督损失和 critic 等训练支路；这部分信息不会沿 actor 的部署输入路径泄漏。
+
+这条边界决定了“在线辨识”的含义：突然加重的瞬间，策略并不知道发生了什么，只能先执行上一周期附近的动作；载荷改变动力学后，新的姿态、速度和关节运动进入历史，GRU 再从这段历史估计质量，actor 随估计值改变动作。它是每 20 ms 重新前向估计，不是每 20 ms 做一次网络参数优化。
+
+## 4. 训练期的完整数据流
+
+### 4.1 采集一段真实交互并写入 replay
+
+每个 iteration 先在 1024 个并行环境中平均采集 2.5 个真实控制步（2、3 步交替）。仿真器执行 PD 后得到真实 next state，回放条目包含当前物理状态、20 帧历史、动作、next state、终止掩码和当前质量上下文。训练配置 `warmup_iterations=0`，所以 replay 一旦有足够的 8 步窗口，就进入下面的交替更新；不存在先完整训练一套世界模型再开始策略训练的隐藏阶段。
+
+### 4.2 用真实窗口训练可微世界模型 F_theta
+
+从 replay 取 `wm_batch=512`、`wm_window=8` 的窗口。世界模型接收当前状态 s_t、动作 a_t、上一动作、地形和当前物理 context，按自回归方式预测后续物理状态。Go2 模型使用结构化位姿积分，并带有接触/力等辅助输出；奖励和软终止由任务解析函数计算，世界模型本身不是奖励模型。
+
+世界模型损失把预测的真实 next 与 replay 中记录的 next 对齐。真实质量只在训练支路进入 `supervised_model_input`，而且是当前记录状态的质量，不读取未来 next 的质量，因此没有用“未来真值”泄漏当前参数。一次 iteration 中执行两次世界模型更新。
+
+### 4.3 用监督和可微动力学残差训练载荷辨识器 f_eta
+
+同一个窗口的首个转移被用于辨识器更新。GRU 读取完整 20 帧历史：
+
+```text
+m_hat_t = f_eta(H_t), 0 <= m_hat_t <= 10 kg
+```
+
+辨识器的损失由两部分组成：
+
+```text
+L_id = 1.0 * L_sup + 0.25 * w(k) * L_dyn
+w(k) = min(1, k / 100)
+```
+
+其中 `L_sup` 是 `m_hat` 与当前真实附加载荷的 Smooth-L1 监督；`L_dyn` 将 `m_hat` 代入冻结的 `F_theta(s_t, a_t, m_hat_t)`，再与真实 next 的物理残差比较。只要质量在该转移前后保持不变，就让这条残差参与训练；跨越突然加重的转移会屏蔽 `L_dyn`，但仍保留质量标签监督，避免把“参数发生跳变”错误当成固定参数动力学误差。
+
+这里的“冻结世界模型”只表示不更新 F_theta 的权重，并不切断对输入质量的导数：`dL_dyn/deta = (dL_dyn/dm_hat) * (df_eta(H_t)/deta)`。因此，辨识器同时回答两个问题：质量数值是否接近标签，以及这个质量是否能够解释实测动力学。当前实现的动力学一致性项是窗口首个稳定单步残差；没有把一个 8 步窗口内所有稳定后缀残差累加，这一点列在限制中。
+
+### 4.4 用估计质量进行 SuperMimic 想象轨迹优化
+
+世界模型和辨识器更新后，从 replay 再取 512 个真实 seed。每个 seed 从真实 s_t、H_t 出发，展开 24 个 imagined steps：
+
+1. actor 根据历史计算 `z、v_hat、当前观测和 m_hat`，输出动作；
+2. 用同一历史得到的 `m_hat.detach()` 条件化 `F_theta`，预测下一状态；
+3. 由任务函数计算速度跟踪、姿态稳定、存活和终止相关奖励；
+4. 将预测观测追加回 20 帧历史，继续下一步。
+
+想象 rollout 中不把真实质量替换进 actor 或动力学，而是使用历史估计质量；`m_hat` 在这条策略回报路径上 detach，所以 imagined return 不会反过来扭曲质量标定。世界模型在策略更新时也冻结参数，但动作和状态仍可通过可微 F_theta 传播梯度。actor 用 24 步 imagined return 更新，并在真实 seed 上额外保留 `v_hat` 与真实机身线速度的监督；critic 用 detached imagined features 和 0.99/0.95 的 gamma/lambda 计算 lambda-return 更新。
+
+这就形成一次完整 iteration：
+
+```text
+真实采集 → replay
+        → fit_model(F_theta) → fit_embodiment(f_eta)
+        → 真实 seed → 24 步 F_theta imagination → actor / critic
+        → 下一轮真实采集
+```
+
+正式运行的配置为 `wm_updates=2、wm_batch=512、wm_window=8、imag_batch=512、horizon=24`，共 3000 个 iteration；因此总计是 6000 次世界模型更新、6000 次辨识器更新和 3000 次 actor 控制更新。当前正式 run 使用从头随机初始化的模型，`resume: null`，没有接续原来的 20k baseline。
+
+## 5. 部署期从“0 kg”到“突然 +5 kg”到底发生什么
+
+部署时只加载固定 checkpoint。每 20 ms 执行以下顺序：
+
+1. 将最新本体帧推入滚动的 20 帧历史 H_t；
+2. MoE history encoder 输出潜特征 `z` 和机身线速度估计 `v_hat`，GRU 输出 `m_hat`；
+3. `PayloadMoeActor` 拼接 `z、v_hat、归一化当前观测、m_hat/10`，输出 12 维动作；
+4. 目标关节位置为默认姿势加动作缩放，经 PD 执行；
+5. Go2 产生下一帧观测，回到第 1 步。
+
+仿真中的 PD 参数为 `Kp=(20,20,40)`、`Kd=(1,1,2)`（hip/thigh/calf），物理步长 0.005 s、decimation 4、策略周期 0.02 s。突加 5 kg 后，第一拍动作仍由旧历史决定；几拍之后，运动响应进入历史，`m_hat` 改变，条件化 actor 调整动作。部署链路没有读取 `sim.model.body_mass`、`TaskState.context` 或任何 oracle mass，也没有运行 F_theta、critic、MPC 或在线 Adam。
+
+## 6. 已完成的实际训练与评测
+
+正式 run 使用 RTX 4080 SUPER、1024 个并行环境，3000/3000 iteration 完成，运行约 12 分 26 秒。配置快照在 [go2_payload_s1_4080.json](../logs/supermimic/configs/go2_payload_s1_4080.json)，最终 checkpoint 为：
+
+```text
+logs/supermimic/go2_supermimic/2026-11-17_00-54-51_769213_payload-s1-1024/model_3000.pt
+```
 
 | 指标 | 已记录结果 |
 |---|---:|
-| 训练轮数 | 3000 / 3000 |
 | 累计环境步数 | 7,690,240 |
+| 累计 imagined steps | 36,864,000 |
 | 最后一轮平均奖励 | 78.73 |
-| 最后一轮线速度 RMSE | 0.1504 m/s |
+| 最后一轮平面线速度 RMSE | 0.1504 m/s |
 | 最后一轮 world model loss | 0.3228 |
-| 最后一轮失败次数 | 0 |
-| 最终检查点 | `logs/supermimic/go2_supermimic/2026-11-17_00-54-51_769213_payload-s1-1024/model_3000.pt` |
+| 最后一轮报告失败次数 | 0 |
 
-原始基线的 TensorBoard 曲线来自 1,000 → 5,000 → 20,000 轮的 warm-start 链，使用 64 个环境；载荷自适应实验使用 1,024 个环境训练 3,000 轮。两者训练预算和并行环境数量不同，曲线适合观察各自收敛趋势，不应视为严格同预算对照。
+训练曲线（原始 baseline 与本次载荷自适应 run）见下图和同目录 CSV。baseline 是 64 环境、1000→5000→20000 的 warm-start 链；载荷实验是 1024 环境、从头开始的 3000 轮，两者预算不同，图用于观察各自趋势，不能当作严格同预算比较。
 
 ![Go2 SuperMimic baseline and payload-adaptive training curves](figures/go2_supermimic_training_curves.png)
 
-训练从第 500 轮起每 500 轮保存检查点；TensorBoard 事件文件、ONNX 策略和完整任务配置也在同一运行目录。一次 2 轮非图化 smoke run 和一次 CUDA Graph smoke run 也都通过。后续用最终 checkpoint 实际完成了恢复加载和额外一轮训练。
+评测使用同一 checkpoint、同一仿真种子、8 个环境、8 秒、固定速度命令 `(vx, vy, wz)=(0.5, 0, 0)`，在 3.0 s 给所有环境增加 5 kg。表中的 RMSE 是平面线速度误差范数；历史字段沿用了旧的 `vx_rmse` 名称，但计算包含 xy 两个分量。
 
-## 5 kg 突变评测
-
-评测脚本为 `scripts/evaluate_go2_payload.py`，结果保存在 `logs/supermimic/go2_supermimic/2026-11-17_00-54-51_769213_payload-s1-1024/eval_payload_5kg.json`。使用 8 个环境、8 秒、固定命令 `(vx, vy, wz)=(0.5, 0, 0)`，在 3.0 s 决策边界给所有环境增加 5 kg。三个分支使用同一检查点和相同仿真种子：
-
-| 分支 | 突变前 vx RMSE | 突变后 vx RMSE | 突变后最大 vx 误差 | 跌倒环境 |
+| 分支 | 突变前平面线速度 RMSE | 突变后平面线速度 RMSE | 突变后最大误差 | 跌倒环境 |
 |---|---:|---:|---:|---:|
-| 无适应（actor 输入质量固定为 0） | 0.139 m/s | 0.150 m/s | 0.360 m/s | 0 / 8 |
-| 历史估计（部署策略） | 0.133 m/s | 0.120 m/s | 0.294 m/s | 0 / 8 |
-| Oracle（仅评测使用真实质量） | 0.140 m/s | 0.121 m/s | 0.307 m/s | 0 / 8 |
+| 无显式质量条件（质量输入固定 0） | 0.139 m/s | 0.150 m/s | 0.360 m/s | 0 / 8 |
+| 历史估计（部署路径） | 0.133 m/s | 0.120 m/s | 0.294 m/s | 0 / 8 |
+| Oracle（仅离线评测） | 0.140 m/s | 0.121 m/s | 0.307 m/s | 0 / 8 |
 
-历史估计策略的突变后 RMSE 比无适应低约 20.0%。估计质量在突变后 0.4 s 的 8 环境均值为 4.96 kg；全部环境都能进入并连续保持在 ±0.5 kg 区间，平均收敛延迟为 0.435 s，最慢为 0.46 s。Oracle 只用于离线对照；生产策略的 actor 输入来自其 GRU 估计值。所有分支均未触发跌倒；本评测为 8 环境、单种子、固定速度和单一载荷事件，不能据此声称跨种子稳健性或真实机器人安全性。
+历史估计分支的突变后 RMSE 相比无显式质量条件分支降低约 20.0%，这是固定速度、单种子、8 环境配对结果。突变后约 0.4 s 的 8 环境平均估计质量为 4.96 kg；全部环境都曾进入并连续保持在 ±0.5 kg 区间，平均首次稳定延迟 0.435 s，最大 0.46 s。整个突变后窗口的质量 RMSE 为 1.0818 kg、平均估计质量为 4.4585 kg，因此“0.4 s 时进入区间”不能解读成整个窗口始终无偏地保持在 5 kg 附近。Oracle 只用于离线对照，部署策略没有真实质量输入。
 
-评测脚本关闭环境自动终止，以便统一测完整时长；跌倒率按环境在突变后是否曾触发硬终止统计。此次结果中的 0/8 表示这 8 个环境突变后都没有触发硬终止。
+演示视频位于：
 
-## 复现
+```text
+logs/supermimic/go2_supermimic/2026-11-17_00-54-51_769213_payload-s1-1024/videos/play/rl-video-step-0.mp4
+```
 
-在项目根目录运行训练：
+## 7. 复现命令
+
+训练：
 
 ```bash
 uv run --no-sync python scripts/train.py Unitree-Go2-SuperMimic-Flat \
@@ -59,7 +169,7 @@ uv run --no-sync python scripts/train.py Unitree-Go2-SuperMimic-Flat \
   --run-name payload-s1-1024
 ```
 
-播放策略并手动控制速度：
+播放固定 checkpoint：
 
 ```bash
 uv run --no-sync python scripts/play.py Unitree-Go2-SuperMimic-Flat \
@@ -67,7 +177,7 @@ uv run --no-sync python scripts/play.py Unitree-Go2-SuperMimic-Flat \
   --num-envs 1 --device cuda:0 --viewer viser
 ```
 
-生成固定 0.5 m/s 行走并在 3 s 突加 5 kg 的演示视频：
+录制包含 3 s 行走和 3 s 突加 5 kg 的演示：
 
 ```bash
 uv run --no-sync python scripts/demo_go2_payload.py \
@@ -75,14 +185,16 @@ uv run --no-sync python scripts/demo_go2_payload.py \
   --num-envs 1 --seconds 10 --shock-step 150 --device cuda:0
 ```
 
-结果视频：`logs/supermimic/go2_supermimic/2026-11-17_00-54-51_769213_payload-s1-1024/videos/play/rl-video-step-0.mp4`。重新播放时可在 `scripts/play.py` 命令后加 `--video --video-length 500` 录制常规策略视频；突加载演示应运行上面的专用脚本。
-
-执行物理、质量标签、actor 信息隔离、世界模型质量梯度及 TorchScript 检查：
+运行物理质量修改、actor 输入隔离、世界模型质量梯度和 TorchScript 检查：
 
 ```bash
 uv run --no-sync python tools/validate_go2_payload_adaptation.py --device cuda:0 --num-envs 4
 ```
 
-## 限制与下一步
+## 8. 当前结论与下一步
 
-当前验证是仿真中的集中质心点负载，暂未建模负载安装偏心和转动惯量变化。评测样本量和种子数有限；需要多种子、多速度、不同突变时刻与地形的配对评测。世界模型一致性项当前仅约束窗口首个稳定单步转移，下一步应逐个重建窗口内的 20 帧因果历史，在稳定转移后缀上累加多步模型残差，并评估其对估计误差和速度跟踪的影响。演示/评测之外没有把仿真器真值传给 actor；尚未进行真机测试。
+本次实验已经验证了一个可运行的闭环：仿真中突然增加 5 kg 后，策略不读取真实质量，历史估计分支仍完成速度跟踪，8 个评测环境都没有跌倒。结果支持“历史质量估计 + 条件化策略”在这一个固定速度、单种子载荷事件上的有效性；它还不足以证明跨种子、跨速度、跨地形或真机鲁棒性。
+
+当前需要明确保留的限制有三项：第一，负载是质心点质量，没有偏心和惯量变化；第二，动力学一致性损失只用了窗口首个稳定单步，没有做完整多步辨识残差；第三，没有做 `dynamics_coef=0` 的纯监督辨识消融，也没有多种子统计。因此不能把 20.0% 改善单独归因于可微世界模型，也不能把本地实现描述成 REA 的完整复现。
+
+下一阶段应在相同 checkpoint 和相同环境种子下加入纯监督辨识消融，多种子、多速度、不同突变时刻和地形评测，并把稳定窗口内的多步模型残差加入 `L_dyn`；之后再评估偏心负载、转动惯量变化和真实硬件延迟对闭环的影响。
