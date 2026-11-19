@@ -1,0 +1,77 @@
+{
+  "algo": {
+    "replay_capacity": 2000,
+    "wm_window": 8,
+    "wm_batch": 512,
+    "wm_updates": 2,
+    "wm_hidden": [
+      512,
+      512,
+      512
+    ],
+    "imag_batch": 512,
+    "horizon": 24,
+    "actor_hidden": [
+      512,
+      256,
+      128
+    ],
+    "critic_hidden": [
+      512,
+      256,
+      128
+    ],
+    "moe_expert_num": 8,
+    "moe_hidden": [
+      512,
+      256,
+      128
+    ],
+    "learning_rate": 0.0004,
+    "actor_lr_scale": 4.0,
+    "actor_optimizer": "muon_adam",
+    "wm_optimizer": "muon_adam",
+    "action_noise": 0.2,
+    "collect_steps": 2.5,
+    "archive_size": 20000,
+    "compile_imagination": false,
+    "embodiment_max_kg": 10.0,
+    "embodiment_supervision_coef": 1.0,
+    "embodiment_dynamics_coef": 0.25,
+    "embodiment_dynamics_warmup_updates": 100
+  },
+  "payload": {
+    "enabled": true,
+    "initial_mass_range_kg": [
+      0.0,
+      5.0
+    ],
+    "shock_increment_kg": 5.0,
+    "shock_probability": 0.5,
+    "shock_steps": [
+      100,
+      150,
+      200,
+      250,
+      300
+    ]
+  },
+  "runner": {
+    "max_iterations": 20000,
+    "save_interval": 5000,
+    "log_interval": 25,
+    "metric_interval": 10,
+    "wm_compile": false,
+    "fused_adam": true,
+    "cuda_graph": true,
+    "replay_history_storage": "frames",
+    "wm_bf16": true,
+    "actor_bf16": true,
+    "critic_bf16": true
+  },
+  "reward": {
+    "scales": {
+      "body_orientation_l2": -2.0
+    }
+  }
+}

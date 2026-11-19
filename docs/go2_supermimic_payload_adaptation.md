@@ -120,7 +120,7 @@ w(k) = min(1, k / 100)
 
 仿真中的 PD 参数为 `Kp=(20,20,40)`、`Kd=(1,1,2)`（hip/thigh/calf），物理步长 0.005 s、decimation 4、策略周期 0.02 s。突加 5 kg 后，第一拍动作仍由旧历史决定；几拍之后，运动响应进入历史，`m_hat` 改变，条件化 actor 调整动作。部署链路没有读取 `sim.model.body_mass`、`TaskState.context` 或任何 oracle mass，也没有运行 F_theta、critic、MPC 或在线 Adam。
 
-## 6. 已完成的实际训练与评测
+## 6. V1 历史训练与评测（仅作对照）
 
 正式 run 使用 RTX 4080 SUPER、1024 个并行环境，3000/3000 iteration 完成，运行约 12 分 26 秒。配置快照在 [go2_payload_s1_4080.json](../logs/supermimic/configs/go2_payload_s1_4080.json)，最终 checkpoint 为：
 
@@ -157,7 +157,7 @@ logs/supermimic/go2_supermimic/2026-11-17_00-54-51_769213_payload-s1-1024/model_
 logs/supermimic/go2_supermimic/2026-11-17_00-54-51_769213_payload-s1-1024/videos/play/rl-video-step-0.mp4
 ```
 
-## 7. 复现命令
+## 7. V1 复现命令
 
 训练：
 
@@ -191,10 +191,88 @@ uv run --no-sync python scripts/demo_go2_payload.py \
 uv run --no-sync python tools/validate_go2_payload_adaptation.py --device cuda:0 --num-envs 4
 ```
 
-## 8. 当前结论与下一步
+## 8. V1 阶段结论与限制
 
 本次实验已经验证了一个可运行的闭环：仿真中突然增加 5 kg 后，策略不读取真实质量，历史估计分支仍完成速度跟踪，8 个评测环境都没有跌倒。结果支持“历史质量估计 + 条件化策略”在这一个固定速度、单种子载荷事件上的有效性；它还不足以证明跨种子、跨速度、跨地形或真机鲁棒性。
 
 当前需要明确保留的限制有三项：第一，负载是质心点质量，没有偏心和惯量变化；第二，动力学一致性损失只用了窗口首个稳定单步，没有做完整多步辨识残差；第三，没有做 `dynamics_coef=0` 的纯监督辨识消融，也没有多种子统计。因此不能把 20.0% 改善单独归因于可微世界模型，也不能把本地实现描述成 REA 的完整复现。
 
 下一阶段应在相同 checkpoint 和相同环境种子下加入纯监督辨识消融，多种子、多速度、不同突变时刻和地形评测，并把稳定窗口内的多步模型残差加入 `L_dyn`；之后再评估偏心负载、转动惯量变化和真实硬件延迟对闭环的影响。
+
+## 9. V2 姿态稳定性修复与正式对照
+
+### 9.1 诊断依据和训练调整
+
+观察到的倾斜并非主要由 5 kg 质量突变触发：V1 在突变前合成倾角均值约为 7.33°，原策略约为 1.36°。V1 的历史估计质量能改善突加载后的速度误差，但其姿态仍差于原策略。因此 V2 保留直接修改 `robot/base` 质量、历史质量 GRU、条件化 MoE actor 和可微世界模型辨识路径，从头完整训练 20,000 轮，并把 `body_orientation_l2` 权重由 -0.2 调为 -2.0。
+
+V2 配置为 [go2_payload_posture_v2.json](../configs/go2_payload_posture_v2.json)。训练由 [长训练验收测试](../tests/training/test_go2_payload_posture_training.py) 显式调用原训练入口，20,000/20,000 轮完成；`runner_internal_seconds=4894.08` 秒（约 81.6 分钟），`training_completed=true`、`success=true`，累计 51,210,240 个真实仿真步。完整日志、配置快照、ONNX 和 checkpoint 在 `logs/supermimic/go2_supermimic/2026-11-20_00-44-13_501786_payload-posture-v2-s0-20k/`。
+
+训练最终轮并不是最佳模型。我们用相同的单种子诊断检查了 5,000、10,000、15,000 和 20,000 轮保存点，突加载后平均倾角依次约为 3.27°、7.43°、2.96°、7.16°。于是对 5,000 和 15,000 轮模型分别开展独立的五种子正式评测。5,000 轮的突加载后倾角均值/P95 为 3.125°/4.645°，速度 RMSE 为 0.0967 m/s；15,000 轮为 2.959°/6.054°、0.1005 m/s。两者均达到预先登记的姿态、速度和零跌倒标准。综合姿态均值、P95、估计器质量误差，选用 15,000 轮 checkpoint；这避免了只按最后训练轮次挑选模型。
+
+### 9.2 五种子配对评测
+
+checkpoint 选择阶段用种子 0–4 对比了 5,000 和 15,000 轮模型；为避免把模型选择数据当作最终验证，又额外保留了完全独立的种子 5–9。以下主表只报告这组未参与模型选择的 holdout。正式协议为 5 个 holdout 种子、每个种子 16 个并行环境、每次 8 秒；命令固定为 `(vx, vy, wz)=(0.5, 0, 0)`，第 150 个控制转移后对所有环境的 `robot/base` 增加 5 kg。原策略与 V2 使用相同命令、事件和种子；每个分支都独立重置相同随机种子。指标是在每个种子内先对环境汇总，再报告五个种子的均值 ± 标准差。
+
+| 指标 | V2 15,000 轮估计质量 | 同一 V2 输入固定 0 kg | 原 quadruped_lab 策略 |
+|---|---:|---:|---:|
+| 突加载前平面速度 RMSE (m/s) | 0.1383 ± 0.0051 | 0.1419 ± 0.0035 | 0.0901 ± 0.0026 |
+| 突加载后平面速度 RMSE (m/s) | 0.1030 ± 0.0053 | 0.1271 ± 0.0056 | 0.0999 ± 0.0016 |
+| 突加载前平均合成倾角 (°) | 2.681 ± 0.079 | 2.703 ± 0.132 | 1.417 ± 0.059 |
+| 突加载后平均绝对 roll (°) | 1.677 ± 0.040 | 1.554 ± 0.046 | 2.304 ± 0.052 |
+| 突加载后平均绝对 pitch (°) | 2.072 ± 0.077 | 2.036 ± 0.165 | 1.568 ± 0.053 |
+| 突加载后平均合成倾角 (°) | 2.948 ± 0.068 | 2.836 ± 0.096 | 3.026 ± 0.038 |
+| 突加载后合成倾角 P95 (°) | 6.118 ± 0.148 | 6.127 ± 0.367 | 4.795 ± 0.130 |
+| 跌倒环境比例 | 0 / 80 | 0 / 80 | 0 / 80 |
+| 全后加载窗口质量估计 RMSE (kg) | 0.945 ± 0.008 | 不适用 | 不适用 |
+| 突变后 0.4 s 的估计质量 (kg) | 4.714 ± 0.046 | 不适用 | 不适用 |
+
+V2 在独立 holdout 上满足本次预先设定的验收线：突加载后平均合成倾角不超过 4.5°、P95 不超过 7.5°，速度 RMSE 不高于原策略均值 0.02 m/s 以上，且跌倒比例为零。它在突加载后的姿态均值略低于原策略，但 P95 仍高约 1.32°；原策略加重前更平稳，V2 的加重前速度跟踪也较差，因此不能说 V2 整体优于原策略。
+
+对于质量辨识本身，同一 V2 actor 固定输入 0 kg 时，holdout 载荷后速度 RMSE 为 0.1271 m/s；历史质量估计输入为 0.1030 m/s，降低约 19.0%。与此同时，零质量分支的平均倾角 2.836°略低于辨识分支 2.948°。因此数据支持“质量估计改善这项载荷后速度跟踪”，不支持“质量估计本身改善机身姿态”；本轮姿态修复来自训练调整和 checkpoint 选择。
+
+种子 0–4 的模型选择评测单独保存在 `payload_posture_v2_15000_5seed/`；该组结果同样通过验收（估计分支载荷后速度 RMSE 0.1005 m/s、平均倾角 2.959°、P95 6.054°、质量 RMSE 0.934 kg）。主结论依据 seeds 5–9，而不是这组 checkpoint 选择数据。
+
+V2 的完整训练曲线包含直立误差代理、线速度跟踪奖励、质量估计 RMSE 和世界模型拟合损失：
+
+![V2训练过程诊断曲线](../logs/supermimic/evaluations/payload_posture_v2_training_curves.png)
+
+对于质量辨识本身，同一 V2 actor 固定输入 0 kg 时，载荷后速度 RMSE 为 0.1263 m/s；历史质量估计输入为 0.1005 m/s，降低约 20.4%。与此同时，零质量分支的平均倾角 2.708°略低于辨识分支 2.959°。因此数据支持“质量估计改善这项载荷后速度跟踪”，不支持“质量估计本身改善机身姿态”；本轮姿态修复来自训练调整和 checkpoint 选择。
+
+### 9.3 曲线、视频和复现
+
+最终模型 checkpoint：
+
+`logs/supermimic/go2_supermimic/2026-11-20_00-44-13_501786_payload-posture-v2-s0-20k/model_15000.pt`
+
+V2 独立 holdout 评测的 [JSON](../logs/supermimic/evaluations/payload_posture_v2_15000_holdout_5seed/evaluation.json)、[时序 CSV](../logs/supermimic/evaluations/payload_posture_v2_15000_holdout_5seed/timeseries.csv)、速度/姿态对照图和质量估计图保存在 holdout 目录。种子 0–4 的 checkpoint 选择评测和演示视频在 `payload_posture_v2_15000_5seed/`。另有 5,000 轮五种子复核在 `payload_posture_v2_5000_5seed/`；训练保存点筛选摘要和图在 `logs/supermimic/evaluations/payload_posture_v2_checkpoint_selection.*`。
+
+质量辨识器估计和真实突加载曲线：
+
+![V2 GRU质量估计与仿真真实附加质量的配对种子均值](../logs/supermimic/evaluations/payload_posture_v2_15000_holdout_5seed/mass_estimate_vs_true.png)
+
+突加载前后速度、roll、pitch 和合成倾角对照：
+
+![V2辨识策略与原策略的姿态和速度时序](../logs/supermimic/evaluations/payload_posture_v2_15000_holdout_5seed/posture_velocity_comparison.png)
+
+演示视频 [go2_payload_step_visible.mp4](../logs/supermimic/evaluations/payload_posture_v2_15000_5seed/go2_payload_step_visible.mp4) 在 3.00 s 负载生效帧显示橙色的“+5.0 kg ADDED”，此前显示“无附加质量”。字幕由预先安排的事件时间生成，策略依然只读取本体历史；视频为 1280×720、10 秒，已用 FFprobe 检查编码和时长，并抽帧检查了加载后字幕与 Go2 画面。
+
+![3.2秒演示帧：机身基础质量增加5kg提示](../logs/supermimic/evaluations/payload_posture_v2_15000_5seed/video_frame_3p2s.png)
+
+复现正式对照：
+
+```bash
+uv run --no-sync python scripts/evaluate_go2_payload.py \
+  --payload-checkpoint logs/supermimic/go2_supermimic/2026-11-20_00-44-13_501786_payload-posture-v2-s0-20k/model_15000.pt \
+  --baseline-checkpoint logs/supermimic/go2_supermimic/2026-11-16_18-36-23_440223_local-4080-flat-20000/model_20000.pt \
+  --num-envs 16 --seconds 8 --shock-step 150 --increment-kg 5 --command-vx 0.5 \
+  --seeds 5,6,7,8,9 --device cuda:0
+```
+
+复现可见负载演示：
+
+```bash
+uv run --no-sync python scripts/demo_go2_payload.py \
+  --checkpoint-file logs/supermimic/go2_supermimic/2026-11-20_00-44-13_501786_payload-posture-v2-s0-20k/model_15000.pt \
+  --num-envs 1 --device cuda:0 --seconds 10 --shock-step 150 --increment-kg 5 \
+  --output-video logs/supermimic/evaluations/payload_posture_v2_15000_5seed/go2_payload_step_visible.mp4
+```
