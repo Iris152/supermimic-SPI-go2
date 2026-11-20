@@ -254,7 +254,25 @@ V2 独立 holdout 评测的 [JSON](../logs/supermimic/evaluations/payload_postur
 
 ![V2辨识策略与原策略的姿态和速度时序](../logs/supermimic/evaluations/payload_posture_v2_15000_holdout_5seed/posture_velocity_comparison.png)
 
-演示视频 [go2_payload_step_visible.mp4](../logs/supermimic/evaluations/payload_posture_v2_15000_5seed/go2_payload_step_visible.mp4) 在 3.00 s 负载生效帧显示橙色的“+5.0 kg ADDED”，此前显示“无附加质量”。字幕由预先安排的事件时间生成，策略依然只读取本体历史；视频为 1280×720、10 秒，已用 FFprobe 检查编码和时长，并抽帧检查了加载后字幕与 Go2 画面。
+演示视频采用统一的斜前侧视角，能够看到机身和四条腿。自适应策略 [go2_payload_adaptive_front_quarter.mp4](../logs/supermimic/evaluations/payload_posture_v2_15000_5seed/go2_payload_adaptive_front_quarter.mp4) 与原项目基础策略 [go2_payload_baseline_front_quarter.mp4](../logs/supermimic/evaluations/payload_posture_v2_15000_5seed/go2_payload_baseline_front_quarter.mp4) 使用相同的 0.5 m/s 前进命令、相机、初始朝向、10 秒时长和 3.00 s 的 +5 kg 机身质量突变。质量事件通过“无附加质量”／“+5.0 kg ADDED”字幕标出；字幕由预先安排的事件时间生成，策略只读取本体历史。两段视频均为 1280×720、10 秒、500 帧，已用 FFprobe 检查并抽帧确认视角和事件提示。
+
+演示复现命令（基础策略只替换检查点和标签，其余参数相同）：
+
+```bash
+uv run --no-sync python scripts/demo_go2_payload.py \
+  --checkpoint-file logs/supermimic/go2_supermimic/2026-11-20_00-44-13_501786_payload-posture-v2-s0-20k/model_15000.pt \
+  --device cuda:0 --seconds 10 --shock-step 150 --increment-kg 5 \
+  --policy-label 'ADAPTIVE SUPERMIMIC' --camera-azimuth 35 --camera-elevation -18 \
+  --camera-distance 2.2 --initial-yaw 0 \
+  --output-video logs/supermimic/evaluations/payload_posture_v2_15000_5seed/go2_payload_adaptive_front_quarter.mp4
+
+uv run --no-sync python scripts/demo_go2_payload.py \
+  --checkpoint-file logs/supermimic/go2_supermimic/2026-11-16_18-36-23_440223_local-4080-flat-20000/model_20000.pt \
+  --device cuda:0 --seconds 10 --shock-step 150 --increment-kg 5 \
+  --policy-label 'QUADRUPED-LAB BASELINE' --camera-azimuth 35 --camera-elevation -18 \
+  --camera-distance 2.2 --initial-yaw 0 \
+  --output-video logs/supermimic/evaluations/payload_posture_v2_15000_5seed/go2_payload_baseline_front_quarter.mp4
+```
 
 ![3.2秒演示帧：机身基础质量增加5kg提示](../logs/supermimic/evaluations/payload_posture_v2_15000_5seed/video_frame_3p2s.png)
 

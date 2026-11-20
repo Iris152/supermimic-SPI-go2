@@ -1,5 +1,5 @@
 # Copyright (c) 2026-2027 zh
-"""Record an adaptive Go2 walk with a scheduled 5 kg payload step.
+"""Record a Go2 policy with a scheduled 5 kg base-mass step.
 
 Example:
     uv run --no-sync python scripts/demo_go2_payload.py \
@@ -30,6 +30,11 @@ def main():
     parser.add_argument("--video-height", type=int, default=720)
     parser.add_argument("--video-width", type=int, default=1280)
     parser.add_argument("--increment-kg", type=float, default=5.0)
+    parser.add_argument("--policy-label", default="ADAPTIVE SUPERMIMIC")
+    parser.add_argument("--camera-azimuth", type=float, default=35.0)
+    parser.add_argument("--camera-elevation", type=float, default=-18.0)
+    parser.add_argument("--camera-distance", type=float, default=2.2)
+    parser.add_argument("--initial-yaw", type=float, default=0.0)
     parser.add_argument("--output-video", type=Path)
     args = parser.parse_args()
     if args.num_envs < 1 or args.seconds <= 0 or args.shock_step < 1 or args.increment_kg <= 0:
@@ -40,7 +45,9 @@ def main():
         "Unitree-Go2-SuperMimic-Flat", checkpoint_file=args.checkpoint_file,
         num_envs=args.num_envs, device=args.device, video=True,
         video_length=round(args.seconds / 0.02), video_height=args.video_height,
-        video_width=args.video_width, no_terminations=True,
+        video_width=args.video_width, no_terminations=True, camera_azimuth=args.camera_azimuth,
+        camera_elevation=args.camera_elevation, camera_distance=args.camera_distance,
+        initial_yaw=args.initial_yaw,
     )
     try:
         play_env = env.unwrapped
@@ -69,12 +76,14 @@ def main():
     event_time_text = f"{event_time:.2f} s"
     increment_text = f"+{args.increment_kg:.1f} kg ADDED"
     drawtext = "font='DejaVu Sans'"
+    label = args.policy_label.replace("'", "")
     overlay = ",".join((
-        "drawbox=x=28:y=24:w=700:h=132:color=black@0.68:t=fill",
-        f"drawtext={drawtext}:text='GO2 BASE BODY MASS':x=52:y=41:fontsize=25:fontcolor=white:borderw=1:bordercolor=black",
-        f"drawtext={drawtext}:text='No added mass':x=52:y=76:fontsize=31:fontcolor=0x55e39b:borderw=1:bordercolor=black:enable='lt(t,{event_frame_time:.3f})'",
-        f"drawtext={drawtext}:text='{increment_text}':x=52:y=76:fontsize=31:fontcolor=0xffb347:borderw=1:bordercolor=black:enable='gte(t,{event_frame_time:.3f})'",
-        f"drawtext={drawtext}:text='Scheduled change at {event_time_text}':x=52:y=116:fontsize=20:fontcolor=white:borderw=1:bordercolor=black",
+        "drawbox=x=28:y=24:w=760:h=166:color=black@0.72:t=fill",
+        f"drawtext={drawtext}:text='{label}':x=52:y=40:fontsize=24:fontcolor=white:borderw=1:bordercolor=black",
+        f"drawtext={drawtext}:text='GO2 BASE BODY MASS':x=52:y=74:fontsize=23:fontcolor=white:borderw=1:bordercolor=black",
+        f"drawtext={drawtext}:text='No added mass':x=52:y=108:fontsize=30:fontcolor=0x55e39b:borderw=1:bordercolor=black:enable='lt(t,{event_frame_time:.3f})'",
+        f"drawtext={drawtext}:text='{increment_text}':x=52:y=108:fontsize=30:fontcolor=0xffb347:borderw=1:bordercolor=black:enable='gte(t,{event_frame_time:.3f})'",
+        f"drawtext={drawtext}:text='Scheduled change at {event_time_text}':x=52:y=150:fontsize=20:fontcolor=white:borderw=1:bordercolor=black",
     ))
     subprocess.run(
         ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(source_video),

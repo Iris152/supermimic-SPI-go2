@@ -203,7 +203,8 @@ def _restore_curriculum(adapter, checkpoint):
 
 
 def make_playback(task_id, *, checkpoint_file=None, agent="trained", num_envs=None, device="cpu",
-                  render_mode=None, video_height=None, video_width=None, no_terminations=False):
+                  render_mode=None, video_height=None, video_width=None, no_terminations=False,
+                  camera_azimuth=None, camera_elevation=None, camera_distance=None, initial_yaw=None):
     """返回已重置的播放环境与确定性盲策略策略，不创建训练组件。"""
     if task_id not in TASK_MODES:
         raise ValueError(f"Unknown Go2 SuperMimic task: {task_id}")
@@ -213,6 +214,12 @@ def make_playback(task_id, *, checkpoint_file=None, agent="trained", num_envs=No
     cfg = deepcopy(source.cfg) if source is not None else Go2ReferenceCfg()
     cfg.terrain.mode = TASK_MODES[task_id]
     cfg.env.num_envs = num_envs if num_envs is not None else 1
+    for name, value in (("azimuth", camera_azimuth), ("elevation", camera_elevation),
+                        ("distance", camera_distance)):
+        if value is not None:
+            setattr(cfg.viewer, name, float(value))
+    if initial_yaw is not None:
+        cfg.reset.base_offset["pose_range"]["yaw"] = (float(initial_yaw), float(initial_yaw))
     torch.manual_seed(cfg.env.seed)
     adapter = _PlaybackTransitionAdapter(
         cfg, device=device, play=True, render_mode=render_mode, video_height=video_height,
@@ -247,7 +254,8 @@ def make_playback(task_id, *, checkpoint_file=None, agent="trained", num_envs=No
 
 def make_playback_env(task_id, *, checkpoint_file=None, agent="trained", num_envs=None, device="cpu",
                       video=False, video_length=200, video_height=None, video_width=None,
-                      no_terminations=False):
+                      no_terminations=False, camera_azimuth=None, camera_elevation=None,
+                      camera_distance=None, initial_yaw=None):
     """在播放环境外按需装配录像；录像器不可用时关闭已建环境并继续抛出。"""
     checkpoint = Path(checkpoint_file).expanduser().resolve() if checkpoint_file is not None else None
     record_video = checkpoint is not None and video
@@ -256,7 +264,8 @@ def make_playback_env(task_id, *, checkpoint_file=None, agent="trained", num_env
     env, policy = make_playback(
         task_id, checkpoint_file=checkpoint, agent=agent, num_envs=num_envs, device=device,
         render_mode="rgb_array" if record_video else None, video_height=video_height,
-        video_width=video_width, no_terminations=no_terminations,
+        video_width=video_width, no_terminations=no_terminations, camera_azimuth=camera_azimuth,
+        camera_elevation=camera_elevation, camera_distance=camera_distance, initial_yaw=initial_yaw,
     )
     if not record_video:
         return env, policy

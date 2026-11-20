@@ -86,9 +86,13 @@ def load_playback_source(task_id: str, checkpoint_file: str | Path) -> PlaybackS
 
 def build_playback_policy(source: PlaybackSource, adapter) -> torch.nn.Module:
     """用原训练语义验证权重，同时允许单环境、无噪声和固定课程播放。"""
-    expected, actual = source.cfg.to_dict(), adapter.cfg.to_dict()
+    expected, actual = deepcopy(source.cfg.to_dict()), deepcopy(adapter.cfg.to_dict())
     for section, name in (("env", "num_envs"), ("noise", "add_noise"), ("terrain", "curriculum")):
         expected[section][name] = actual[section][name]
+    # Camera framing and a deterministic demonstration heading do not alter
+    # the trained policy or transition model semantics.
+    expected["viewer"] = actual["viewer"]
+    expected["reset"]["base_offset"]["pose_range"]["yaw"] = actual["reset"]["base_offset"]["pose_range"]["yaw"]
     expected["domain_randomization"]["enabled"] = actual["domain_randomization"]["enabled"]
     # Play disables automatic randomization/events, while retaining the trained
     # payload model so evaluation can schedule a deterministic shock explicitly.
