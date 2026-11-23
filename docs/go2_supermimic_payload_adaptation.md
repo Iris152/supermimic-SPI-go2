@@ -84,7 +84,101 @@ w(k) = min(1, k / 100)
 
 其中 `L_sup` 是 `m_hat` 与当前真实附加载荷的 Smooth-L1 监督；`L_dyn` 将 `m_hat` 代入冻结的 `F_theta(s_t, a_t, m_hat_t)`，再与真实 next 的物理残差比较。只要质量在该转移前后保持不变，就让这条残差参与训练；跨越突然加重的转移会屏蔽 `L_dyn`，但仍保留质量标签监督，避免把“参数发生跳变”错误当成固定参数动力学误差。
 
-这里的“冻结世界模型”只表示不更新 F_theta 的权重，并不切断对输入质量的导数：`dL_dyn/deta = (dL_dyn/dm_hat) * (df_eta(H_t)/deta)`。因此，辨识器同时回答两个问题：质量数值是否接近标签，以及这个质量是否能够解释实测动力学。当前实现的动力学一致性项是窗口首个稳定单步残差；没有把一个 8 步窗口内所有稳定后缀残差累加，这一点列在限制中。
+#### `L_dyn` 的逐项计算
+
+训练循环对每个采样窗口先调用 `fit_model`，完成一次世界模型优化器更新，然后立即调用 `fit_embodiment`。所以 `L_dyn` 使用刚由该窗口的真实转移监督更新过的 `F_theta`。对 replay 中一个长度为 8 的窗口，辨识器只取窗口起点的历史、状态、动作和第一个 next state。批量大小记为 `B`，世界模型物理误差宽度记为 `D=80`。实现对应 `Learner.fit_embodiment`：
+
+```text
+H_i              = window.history[i]
+s_i              = window.initial[i]
+a_i              = window.actions[i, 0]
+s_i_plus         = window.targets[i, 0]
+m_i              = embodiment_mass(s_i)
+m_i_plus         = embodiment_mass(s_i_plus)
+m_hat_i          = f_eta(H_i)
+s_hat_i_plus     = F_theta(s_i, a_i, embodiment_hat=m_hat_i)
+```
+
+`m_i` 和 `m_i_plus` 是相对名义 Go2 base mass 的附加质量，单位为 kg。`m_hat_i` 由 GRU 和输出头给出，范围为 0–10 kg。调用 `F_theta` 时，输入中的载荷质量槽位使用 `m_hat_i`，而摩擦、质心偏移、编码器偏置、地形等其他上下文沿用 replay 记录的值。状态、动作和实测 next state 都来自仿真记录。
+
+世界模型先得到预测状态，再由 Go2 任务的误差函数构造 80 维误差向量：
+
+```text
+e_i = model_error(s_i, s_hat_i_plus, s_i_plus, s_i)
+     = [generalized_state_error(s_hat_i_plus, s_i_plus),
+        independent_auxiliary(s_hat_i_plus) - independent_auxiliary(s_i_plus)]
+```
+
+其中 36 维广义状态误差包含位置、朝向、线速度、角速度和关节状态误差，44 维辅助误差包含关节加速度、接触概率、接触力、关节力矩、腿部接触力和角动量。各维除以世界模型的误差尺度 `sigma_d` 后平方并取均值：
+
+```text
+r_i = mean_d ((e_i[d] / stopgrad(sigma_d)) ** 2)
+q_i = window.valid[i, 0] and abs(m_i_plus - m_i) < 1e-5
+L_dyn = sum_i(q_i * r_i) / max(sum_i(q_i), 1)
+```
+
+`sigma_d` 来自 `Go2WorldModel.loss_scale()`，其统计量在本项中被 detach。质量在这一步前后发生变化的样本，以及无效窗口样本，令 `q_i=False`，不贡献动力学残差。如果批次没有稳定有效样本，分子为零且分母钳制为 1，因此该批 `L_dyn=0`。质量监督 `L_sup` 仍对跨越突加载荷事件的样本生效。
+
+代码实际先求每个样本 80 维归一化误差的均方，再按 `q_i` 做批次平均。因此每个有效样本等权，误差各维则由 `sigma_d` 进行尺度归一化。足端平面速度由结构化状态积分和运动学计算产生，不单独进入这 44 维辅助误差。它不是直接让 GRU 输出拟合下一个状态，也不是对整个 8 步窗口累加残差。本实现只使用窗口的第一个稳定转移。
+
+#### 梯度如何穿过冻结的世界模型
+
+一次辨识器更新有两个相加的梯度来源。监督项直接把预测质量拉向仿真标签。动力学项先把预测质量送入世界模型，利用预测状态与实测 next state 的偏差得到损失，再通过世界模型对质量输入的导数回传到 GRU：
+
+```text
+质量辨识器参数 eta
+        ↓
+历史编码 m_hat = f_eta(H)
+        ↓
+世界模型输入中的 payload-mass 槽位
+        ↓
+输入归一化 → F_theta 网络 → 输出反归一化
+        ↓
+结构化状态积分 → 预测 next state
+        ↓
+与实测 next state 的归一化物理误差 → L_dyn
+```
+
+对应的链式导数为：
+
+```text
+dL_dyn/deta
+  = (dL_dyn/ds_hat_plus)
+  · (ds_hat_plus/dF_theta_output)
+  · (dF_theta_output/dm_hat)
+  · (dm_hat/deta)
+```
+
+`with frozen(self.model)` 会临时关闭世界模型参数的 `requires_grad`，并在上下文退出后恢复。PyTorch 因而不会从这次 `L_dyn.backward()` 为 `F_theta` 参数计算新梯度，但仍会对前向运算关于输入 `m_hat` 求导。因此，梯度能穿过固定的网络权重、输入归一化、结构化积分和误差计算回到质量输入，再回到 GRU 参数。`fit_embodiment` 不调用世界模型优化器。世界模型上一次监督更新留下的梯度张量可能暂时还在参数的 `.grad` 中，但这次辨识器更新不会改写或应用它们，下一次 `fit_model` 会先调用 `model_optimizer.zero_grad()` 清空它们。
+
+下面这些量在本次辨识反传中作为常量使用：真实质量标签 `m_i` 和 `m_i_plus`、replay 的状态与动作、实测 next state、有效性掩码 `q_i`、误差尺度 `sigma_d`。它们没有通向辨识器参数的梯度。监督损失的梯度为 `dL_sup/deta = (dL_sup/dm_hat)(dm_hat/deta)`，总梯度为：
+
+```text
+dL_id/deta = c_sup * dL_sup/deta + c_dyn * w(k) * dL_dyn/deta
+```
+
+当前配置下 `c_sup=1.0`、`c_dyn=0.25`。`w(k)=min(1, k/100)` 根据已成功完成的辨识器更新数 `k` 计算，前 100 次成功更新逐步增加动力学项权重。每轮调用两次 `fit_embodiment`，所以在没有跳过更新时约 50 个 iteration 后达到完整权重。反向传播后只对 `embodiment_encoder` 和 `embodiment_head` 的参数做梯度裁剪，并由独立 Adam 优化器更新。
+
+```mermaid
+flowchart LR
+    H[20 帧本体历史 H] --> E[GRU 与质量头 f_eta]
+    E --> MH[估计质量 m_hat]
+    MH --> MI[世界模型质量输入槽位]
+    S[回放状态 s 与动作 a] --> WM[冻结参数的可微 F_theta]
+    MI --> WM
+    WM --> SP[预测状态 s_hat_plus]
+    T[实测 next state s_plus] --> ERR[尺度归一化物理误差]
+    SP --> ERR
+    ERR --> LD[L_dyn]
+    LD -. 输入梯度 .-> MH
+    SL[真实质量标签 m] --> LS[L_sup]
+    MH --> LS
+    LS --> LI[加权辨识器损失 L_id]
+    LD --> LI
+    LI --> UP[只更新 f_eta 参数]
+```
+
+这也说明了监督项和动力学项的分工。`L_sup` 让质量数值接近可用的训练标签，`L_dyn` 让估计质量同时能解释该时刻的真实动力学转移。
 
 ### 4.4 用估计质量进行 SuperMimic 想象轨迹优化
 
