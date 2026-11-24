@@ -50,8 +50,9 @@ def validate_config(cfg: Go2ReferenceCfg) -> None:
         raise ValueError("Initial payload range must fit the embodiment estimator range")
     if isinstance(cfg.control.decimation, bool) or not isinstance(cfg.control.decimation, int) or cfg.control.decimation < 1:
         raise ValueError("Control decimation must be a positive integer")
-    if cfg.env.num_obs_history != 20:
-        raise ValueError("The payload-adaptive Go2 actor requires exactly twenty history frames")
+    valid_history = (20,) if cfg.payload.enabled else (5, 20)
+    if cfg.env.num_obs_history not in valid_history:
+        raise ValueError(f"This Go2 actor configuration requires history length in {valid_history}")
     if cfg.experiment.contact_source not in ("height", "model"):
         raise ValueError("The Go2 contact source must be height or model")
     if not isinstance(cfg.experiment.actor_phase, bool):

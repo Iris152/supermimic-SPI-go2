@@ -138,7 +138,8 @@ class Go2TransitionAdapter:
         terrain.terrain_types[ids] = self.terrain_curriculum.family_ids[ids] + self.map.rings
 
     def _context(self, ids):
-        context = torch.zeros((ids.numel(), CONTEXT_DIM), dtype=torch.float32, device=self.device)
+        context_width = CONTEXT_DIM if self.cfg.payload.enabled else CONTEXT_DIM - 1
+        context = torch.zeros((ids.numel(), context_width), dtype=torch.float32, device=self.device)
         foot = self.raw_env.sim.mj_model.geom("robot/FL_foot_collision").id
         friction = self.raw_env.sim.model.geom_friction
         context[:, CONTEXT_FRICTION] = (friction[ids, foot, 0] if friction.ndim == 3 else friction[foot, 0])
@@ -151,9 +152,10 @@ class Go2TransitionAdapter:
         bounds, probability = self.command_curriculum.parameters(self.terrain_curriculum.family_ids[ids])
         context[:, CONTEXT_RANGES] = bounds
         context[:, CONTEXT_ZERO_PROBABILITY] = probability.squeeze(-1)
-        context[:, CONTEXT_PAYLOAD_MASS] = (
-            self.raw_env.sim.model.body_mass[ids, self._payload_body_id] - self._payload_nominal_body_mass
-        )
+        if self.cfg.payload.enabled:
+            context[:, CONTEXT_PAYLOAD_MASS] = (
+                self.raw_env.sim.model.body_mass[ids, self._payload_body_id] - self._payload_nominal_body_mass
+            )
         return context
 
     @torch.no_grad()
@@ -256,9 +258,10 @@ class Go2TransitionAdapter:
         # 决策边界的载荷事件在本动作完成后生效；当前transition仍标注旧质量，
         # 下一帧观测产生的速度变化才可用于因果估计。
         self._apply_scheduled_payload()
-        final.context[:, CONTEXT_PAYLOAD_MASS] = (
-            self.raw_env.sim.model.body_mass[:, self._payload_body_id] - self._payload_nominal_body_mass
-        )
+        if self.cfg.payload.enabled:
+            final.context[:, CONTEXT_PAYLOAD_MASS] = (
+                self.raw_env.sim.model.body_mass[:, self._payload_body_id] - self._payload_nominal_body_mass
+            )
         if self._play_commands is not None:
             final.command.copy_(self._play_commands)
         terminated = (torch.zeros(self.num_envs, dtype=torch.bool, device=self.device) if self.no_terminations

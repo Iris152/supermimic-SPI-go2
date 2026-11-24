@@ -20,7 +20,7 @@ from mjlab.terrains import TerrainEntityCfg, TerrainGeneratorCfg
 
 
 def reference_generator(cfg) -> TerrainGeneratorCfg:
-    """复现legged_wbc_mjlab@4eb8fcf的ri_5036_him地形生成配置。"""
+    """装配基础地形、斜坡、随机网格及八种难度递增的台阶地形。"""
     from mjlab.terrains import BoxRandomGridTerrainCfg
     from mjlab.terrains.config import ROUGH_TERRAINS_CFG
 
@@ -30,7 +30,7 @@ def reference_generator(cfg) -> TerrainGeneratorCfg:
     terrain.num_rows, terrain.num_cols = cfg.core_rows, cfg.num_cols
     terrain.border_width = cfg.outer_flat_width_m
     terrain.curriculum = True
-    for name in ("hf_pyramid_slope", "hf_pyramid_slope_inv", "wave_terrain", "random_rough"):
+    for name in ("wave_terrain", "random_rough"):
         terrain.sub_terrains.pop(name)
     terrain.sub_terrains["box_random_grid"] = BoxRandomGridTerrainCfg(
         proportion=0.05, grid_width=0.8, grid_height_range=(0.02, 0.10),
@@ -64,7 +64,7 @@ def clean_look(terrain):
 
 
 class TerrainMap:
-    """Ri-5036 HIM的十种地形各占一列，六行按生成器difficulty递增。"""
+    """每种地形各占一列，六行按生成器difficulty递增。"""
 
     def __init__(self, cfg):
         self.cfg = deepcopy(cfg)

@@ -49,6 +49,10 @@ class PlayConfig:
     viewer: Literal["auto", "native", "viser"] = "auto"
     no_terminations: bool = False
     """关闭所有终止条件，便于持续观察。"""
+    terrain_family: str | None = None
+    """SuperMimic rough任务中固定地形家族名称，例如hf_pyramid_slope。"""
+    terrain_level: int | None = None
+    """SuperMimic rough任务中的固定难度行，范围由地形配置决定。"""
 
 
 def load_runner_cls(task_id: str):
@@ -70,6 +74,8 @@ def _validate_config(cfg: PlayConfig) -> None:
             raise ValueError(f"{name} must be positive.")
     if cfg.video and cfg.video_length <= 0:
         raise ValueError("video_length must be positive when recording video.")
+    if cfg.terrain_level is not None and cfg.terrain_level < 0:
+        raise ValueError("terrain_level must be nonnegative.")
 
 
 def run_viewer(env, policy, cfg: PlayConfig, device: str) -> None:
@@ -114,6 +120,7 @@ def _run_supermimic(task_id: str, cfg: PlayConfig, checkpoint: Path | None, devi
         task_id, checkpoint_file=checkpoint, agent=cfg.agent, num_envs=cfg.num_envs, device=device,
         video=cfg.video, video_length=cfg.video_length, video_height=cfg.video_height,
         video_width=cfg.video_width, no_terminations=cfg.no_terminations,
+        terrain_family=cfg.terrain_family, terrain_level=cfg.terrain_level,
     )
     try:
         if cfg.no_terminations:

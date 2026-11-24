@@ -51,7 +51,8 @@ class Go2ReferenceTaskModel:
                              FORCE_PHYSICAL_DIM if self.force_rewards else LEGACY_PHYSICAL_DIM)
         self.auxiliary = slice(AUXILIARY.start, self.physical_dim)
         self.root_quat = slice(self.physical_dim, self.physical_dim + 4)
-        self.model_input_dim = self.physical_dim + 115
+        self.payload_enabled = cfg.payload.enabled
+        self.model_input_dim = self.physical_dim + 114 + int(self.payload_enabled)
         self.dynamics = ResidualDynamics(self.dt, cfg.control.decimation)
         self.kinematics = Go2Kinematics(device=self.device)
         self.observation_term_dims = type(self).observation_term_dims + ((2,) if cfg.experiment.actor_phase else ())
@@ -88,14 +89,18 @@ class Go2ReferenceTaskModel:
                               "go2_reference_state70_pose3_motion_force_leg_aux49_v6" if self.leg_collision else
                               "go2_reference_state70_pose3_motion_force_aux48_v5" if self.force_rewards else
                               "go2_reference_state70_pose3_motion_aux24_v4"),
-                   "dynamics": "blinkmimic_residual_fk_quaternion_payload_v2"}
+                   "dynamics": ("blinkmimic_residual_fk_quaternion_payload_v2" if self.payload_enabled
+                                else "blinkmimic_residual_fk_quaternion_v1")}
         self.semantic_hash = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
         version = "v7" if self.him_rewards else "v6" if self.leg_collision else "v5" if self.force_rewards else "v4"
         self.spec = AlgorithmSpec(self.physical_dim + 4, self.physical_dim - 45, 12, sum(self.observation_term_dims),
-                                  cfg.env.num_critic_obs, CONTEXT_DIM, MEMORY_DIM, 3,
-                                  f"go2_reference_velocity_{version}_residual_fk_payload_v2:" + self.semantic_hash,
+                                  cfg.env.num_critic_obs,
+                                  CONTEXT_DIM if self.payload_enabled else CONTEXT_DIM - 1, MEMORY_DIM, 3,
+                                  (f"go2_reference_velocity_{version}_residual_fk_payload_v2:" if self.payload_enabled
+                                   else f"go2_reference_velocity_{version}_residual_fk_v1:") + self.semantic_hash,
                                   history_length=cfg.env.num_obs_history,
-                                  model_id="supermimic_moe_payload_v1")
+                                  model_id=("supermimic_moe_payload_v1" if self.payload_enabled
+                                            else "supermimic_moe_velocity_v1"))
 
     def _semantic_config(self) -> dict:
         """以当前任务配置建立语义指纹，运行时预算不改变任务定义。"""
@@ -191,7 +196,8 @@ class Go2ReferenceTaskModel:
 
     def model_input(self, state: TaskState, action: Tensor, embodiment_hat: Tensor | None = None) -> Tensor:
         return torch.cat((self.physical_features(state), action, state.memory[:, PREVIOUS_ACTION],
-                          self.simulation_context(state, include_payload=True, embodiment_hat=embodiment_hat),
+                          self.simulation_context(state, include_payload=self.payload_enabled,
+                                                  embodiment_hat=embodiment_hat),
                           self.terrain_scan(state)), -1)
 
     def supervised_model_input(self, state: TaskState, action: Tensor, recorded: TaskState) -> Tensor:
@@ -199,7 +205,7 @@ class Go2ReferenceTaskModel:
         recorded_relief = (self.terrain_scan(recorded) - recorded.physical[:, HEIGHT]).half().float()
         scan = recorded_relief + state.physical[:, HEIGHT]
         return torch.cat((self.physical_features(state), action, state.memory[:, PREVIOUS_ACTION],
-                          self.simulation_context(state, include_payload=True), scan), -1)
+                          self.simulation_context(state, include_payload=self.payload_enabled), scan), -1)
 
     @staticmethod
     def embodiment_mass(state: TaskState) -> Tensor:

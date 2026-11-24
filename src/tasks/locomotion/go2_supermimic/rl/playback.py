@@ -17,6 +17,7 @@ from agents.supermimic.interfaces import append_history
 from src.config.go2.go2_reference_supermimic_config import Go2ReferenceCfg
 
 from ..config.train_cfg import TASK_MODES
+from ..mdp.terrains import TerrainMap
 from .checkpoints import build_playback_policy, load_playback_source
 from .transition_adapter import Go2TransitionAdapter
 
@@ -24,10 +25,22 @@ from .transition_adapter import Go2TransitionAdapter
 class _PlaybackTransitionAdapter(Go2TransitionAdapter):
     """只在播放时重采样出生地形，沿用任务原有的原点与状态同步。"""
 
+    def __init__(self, *args, terrain_family=None, terrain_level=None, **kwargs):
+        self.play_terrain_family = terrain_family
+        self.play_terrain_level = terrain_level
+        super().__init__(*args, **kwargs)
+
     def _set_origins(self, ids):
         if not self.map.plane:
-            self.terrain_curriculum.family_ids[ids] = torch.randint(self.map.cols, (ids.numel(),), device=self.device)
-            self.terrain_curriculum.levels[ids] = torch.randint(self.map.rows, (ids.numel(),), device=self.device)
+            if self.play_terrain_family is None:
+                self.terrain_curriculum.family_ids[ids] = torch.randint(
+                    self.map.cols, (ids.numel(),), device=self.device)
+                self.terrain_curriculum.levels[ids] = torch.randint(
+                    self.map.rows, (ids.numel(),), device=self.device)
+            else:
+                self.terrain_curriculum.family_ids[ids] = self.play_terrain_family
+                level = self.map.rows - 1 if self.play_terrain_level is None else self.play_terrain_level
+                self.terrain_curriculum.levels[ids] = level
         super()._set_origins(ids)
 
 
@@ -204,7 +217,8 @@ def _restore_curriculum(adapter, checkpoint):
 
 def make_playback(task_id, *, checkpoint_file=None, agent="trained", num_envs=None, device="cpu",
                   render_mode=None, video_height=None, video_width=None, no_terminations=False,
-                  camera_azimuth=None, camera_elevation=None, camera_distance=None, initial_yaw=None):
+                  camera_azimuth=None, camera_elevation=None, camera_distance=None, initial_yaw=None,
+                  terrain_family=None, terrain_level=None):
     """返回已重置的播放环境与确定性盲策略策略，不创建训练组件。"""
     if task_id not in TASK_MODES:
         raise ValueError(f"Unknown Go2 SuperMimic task: {task_id}")
@@ -220,15 +234,32 @@ def make_playback(task_id, *, checkpoint_file=None, agent="trained", num_envs=No
             setattr(cfg.viewer, name, float(value))
     if initial_yaw is not None:
         cfg.reset.base_offset["pose_range"]["yaw"] = (float(initial_yaw), float(initial_yaw))
+    if terrain_family is not None:
+        if cfg.terrain.mode != "rough":
+            raise ValueError("Terrain family selection requires the rough Go2 task")
+        terrain_map = TerrainMap(cfg.terrain)
+        if terrain_family not in terrain_map.family_names:
+            raise ValueError(f"Unknown rough terrain family: {terrain_family}")
+        terrain_family = terrain_map.family_names.index(terrain_family)
+    if terrain_level is not None:
+        if terrain_family is None:
+            raise ValueError("Select a terrain family before fixing its level")
+        if cfg.terrain.mode != "rough" or not 0 <= terrain_level < cfg.terrain.core_rows:
+            raise ValueError(f"Rough terrain level must be within [0, {cfg.terrain.core_rows - 1}]")
     torch.manual_seed(cfg.env.seed)
     adapter = _PlaybackTransitionAdapter(
         cfg, device=device, play=True, render_mode=render_mode, video_height=video_height,
         video_width=video_width, no_terminations=no_terminations,
+        terrain_family=terrain_family, terrain_level=terrain_level,
     )
     try:
         model = build_playback_policy(source, adapter) if source is not None else None
         if source is not None:
             _restore_curriculum(adapter, source.checkpoint)
+        if adapter.play_terrain_family is not None:
+            name = adapter.map.family_names[adapter.play_terrain_family]
+            level = adapter.map.rows - 1 if adapter.play_terrain_level is None else adapter.play_terrain_level
+            print(f"[INFO] Fixed rough terrain: family={name}, level={level}", flush=True)
         env = SuperMimicPlayEnv(adapter)
         env.reset()
 
@@ -255,7 +286,7 @@ def make_playback(task_id, *, checkpoint_file=None, agent="trained", num_envs=No
 def make_playback_env(task_id, *, checkpoint_file=None, agent="trained", num_envs=None, device="cpu",
                       video=False, video_length=200, video_height=None, video_width=None,
                       no_terminations=False, camera_azimuth=None, camera_elevation=None,
-                      camera_distance=None, initial_yaw=None):
+                      camera_distance=None, initial_yaw=None, terrain_family=None, terrain_level=None):
     """在播放环境外按需装配录像；录像器不可用时关闭已建环境并继续抛出。"""
     checkpoint = Path(checkpoint_file).expanduser().resolve() if checkpoint_file is not None else None
     record_video = checkpoint is not None and video
@@ -266,6 +297,7 @@ def make_playback_env(task_id, *, checkpoint_file=None, agent="trained", num_env
         render_mode="rgb_array" if record_video else None, video_height=video_height,
         video_width=video_width, no_terminations=no_terminations, camera_azimuth=camera_azimuth,
         camera_elevation=camera_elevation, camera_distance=camera_distance, initial_yaw=initial_yaw,
+        terrain_family=terrain_family, terrain_level=terrain_level,
     )
     if not record_video:
         return env, policy

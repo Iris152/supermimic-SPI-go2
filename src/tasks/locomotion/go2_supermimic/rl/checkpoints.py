@@ -59,6 +59,9 @@ def load_playback_source(task_id: str, checkpoint_file: str | Path) -> PlaybackS
         # Original quadruped_lab checkpoints use a five-frame actor. The current
         # transition adapter maintains twenty frames; playback feeds the suffix.
         sections.discard("payload")
+        if settings.get("payload") is None:
+            settings.pop("payload", None)
+            cfg.payload.enabled = False
     if not sections.issubset(settings):
         raise ValueError("Playback requires all task configuration sections")
     apply_settings(cfg, settings, replace_mappings=True)
