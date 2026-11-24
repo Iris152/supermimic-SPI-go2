@@ -49,4 +49,32 @@ uv run --no-sync python scripts/play.py Unitree-Go2-SuperMimic-Rough \
 
 ## 训练结果
 
-正式训练结束后在此记录实际最终轮数、checkpoint 路径、训练日志、策略评测结果和失败信息。smoke 运行只验证一次优化与 checkpoint／ONNX 导出流程，不作为策略性能结果。
+正式训练完成 20,000/20,000 轮，使用 RTX 4080 SUPER、64 个环境和 3,200,640 个仿真转移，训练计时约 56 分 44 秒。最终 checkpoint 为 [`model_20000.pt`](../logs/supermimic/go2_supermimic/2026-11-24_18-06-48_528201_rough-baseline-s0-20k/model_20000.pt)，同目录保留 5,000、10,000、15,000 轮 checkpoint、ONNX、TensorBoard 日志、任务配置和计时摘要。
+
+在 level 5 上进一步固定每个地形家族进行 8 秒评测，每个家族使用 16 个并行环境，命令为 `(vx, vy, wz)=(0.5, 0, 0)`。结果保存在 [`evaluation_rough_families.json`](../logs/supermimic/go2_supermimic/2026-11-24_18-06-48_528201_rough-baseline-s0-20k/evaluation_rough_families.json)。
+
+| 地形 | 平面速度 RMSE (m/s) | 16 个环境中曾摔倒数 |
+|---|---:|---:|
+| 上斜坡 | 0.524 | 1 |
+| 下斜坡 | 0.396 | 1 |
+| 随机凸凹网格 | 0.149 | 0 |
+| 上台阶，宽度 0.18 m | 0.178 | 0 |
+| 上台阶，宽度 0.20 m | 0.166 | 0 |
+| 上台阶，宽度 0.22 m | 0.164 | 0 |
+| 上台阶，宽度 0.25 m | 0.172 | 0 |
+| 下台阶，宽度 0.18 m | 0.366 | 0 |
+| 下台阶，宽度 0.20 m | 0.359 | 0 |
+| 下台阶，宽度 0.22 m | 0.353 | 0 |
+| 下台阶，宽度 0.25 m | 0.334 | 0 |
+
+斜坡家族各有 1/16 个环境出现过失败，其他固定地形的 16 个环境均未出现失败。结果反映这一组 seed、8 秒时长和最高地形等级，不代表所有随机种子下的保证。
+
+复现地形评测：
+
+```bash
+uv run --no-sync python scripts/evaluate_go2_rough.py \
+  --checkpoint-file logs/supermimic/go2_supermimic/2026-11-24_18-06-48_528201_rough-baseline-s0-20k/model_20000.pt \
+  --num-envs 16 --seconds 8 --terrain-level 5 --device cuda:0
+```
+
+独立 1 轮 smoke run 仅用于确认世界模型、Actor/Critic 优化器和 checkpoint／ONNX 导出链路可运行，没有用它报告策略性能。
