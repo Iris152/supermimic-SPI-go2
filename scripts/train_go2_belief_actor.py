@@ -108,7 +108,8 @@ def collect_histories(checkpoint: Path, *, device: str, num_envs: int, steps: in
 def train(data: dict[str, torch.Tensor], source_actor, task, spec, algorithm, checkpoint_payload: dict, *,
           stage: str, device: str, updates: int, batch_size: int, learning_rate: float,
           minimum_training_seconds: float, seed: int, output_dir: Path, source_checkpoint: Path,
-          world_model_checkpoint: Path, initial_actor_checkpoint: Path | None) -> dict:
+          world_model_checkpoint: Path, initial_actor_checkpoint: Path | None,
+          save_updates: tuple[int, ...] = ()) -> dict:
     _seed(seed + 17)
     target_device = torch.device(device)
     adapter = BeliefActorAdapter(source_actor).to(target_device)
@@ -143,9 +144,23 @@ def train(data: dict[str, torch.Tensor], source_actor, task, spec, algorithm, ch
         raise RuntimeError("Stage C collection produced no constant-mass imagination seeds")
     generator = torch.Generator(device="cpu").manual_seed(seed + 31)
     metrics_path = output_dir / "belief_actor_metrics.csv"
+    best_loss = float("inf")
+
+    def save_checkpoint(path: Path, update: int, duration_s: float) -> None:
+        payload = {"format": "go2_belief_actor_adapter_v1", "actor": adapter.actor.state_dict(),
+                   "source_actor": adapter.source_actor.state_dict(), "critic": critic.state_dict(),
+                   "source_checkpoint": str(source_checkpoint.resolve()), "updates": update,
+                   "duration_s": duration_s, "best_loss": best_loss,
+                   "world_model_checkpoint": str(world_model_checkpoint.resolve()), "stage": stage,
+                   "input": "history_47x20 + belief_mean_kg + log_belief_variance_kg2"}
+        temporary = path.with_suffix(".pt.tmp")
+        torch.save(payload, temporary)
+        temporary.replace(path)
+
+    if 0 in save_updates:
+        save_checkpoint(output_dir / "belief_actor_update_00000.pt", 0, 0.0)
     started = time.monotonic()
     update = 0
-    best_loss = float("inf")
     with metrics_path.open("w", newline="", encoding="utf-8") as metrics_file:
         writer = csv.DictWriter(metrics_file, fieldnames=("update", "actor_loss", "velocity_loss",
                                                           "behavior_loss", "critic_loss", "elapsed_s"))
@@ -203,15 +218,11 @@ def train(data: dict[str, torch.Tensor], source_actor, task, spec, algorithm, ch
                     print(json.dumps({"update": update, "actor_loss": actor_value,
                                       "behavior_loss": behavior_value, "critic_loss": critic_value,
                                       "elapsed_s": round(elapsed, 1)}), flush=True)
-    checkpoint = {"format": "go2_belief_actor_adapter_v1", "actor": adapter.actor.state_dict(),
-                  "source_actor": adapter.source_actor.state_dict(),
-                  "critic": critic.state_dict(),
-                  "source_checkpoint": str(source_checkpoint.resolve()), "updates": update,
-                  "duration_s": time.monotonic() - started, "best_loss": best_loss,
-                  "world_model_checkpoint": str(world_model_checkpoint.resolve()), "stage": stage,
-                  "input": "history_47x20 + belief_mean_kg + log_belief_variance_kg2"}
-    torch.save(checkpoint, output_dir / "belief_actor.pt")
-    return {"updates": update, "duration_s": checkpoint["duration_s"], "best_loss": best_loss}
+            if update in save_updates:
+                save_checkpoint(output_dir / f"belief_actor_update_{update:05d}.pt", update, elapsed)
+    duration_s = time.monotonic() - started
+    save_checkpoint(output_dir / "belief_actor.pt", update, duration_s)
+    return {"updates": update, "duration_s": duration_s, "best_loss": best_loss}
 
 
 def main() -> None:
@@ -225,6 +236,9 @@ def main() -> None:
     parser.add_argument("--stage", choices=("B", "C"), required=True)
     parser.add_argument("--world-model-checkpoint", type=Path, required=True)
     parser.add_argument("--initial-actor-checkpoint", type=Path)
+    parser.add_argument("--collection-data", type=Path, help="Reuse a saved belief_actor_data.pt.")
+    parser.add_argument("--save-updates", type=int, nargs="+", default=(),
+                        help="Save diagnostics at these exact optimizer steps, including zero.")
     parser.add_argument("--updates", type=int, default=1000)
     parser.add_argument("--minimum-training-seconds", type=float, default=600.0)
     parser.add_argument("--batch-size", type=int, default=512)
@@ -239,6 +253,10 @@ def main() -> None:
         parser.error("Stage C requires --initial-actor-checkpoint from Stage B")
     if args.initial_actor_checkpoint is not None and not args.initial_actor_checkpoint.is_file():
         parser.error(f"Initial actor checkpoint does not exist: {args.initial_actor_checkpoint}")
+    if args.collection_data is not None and not args.collection_data.is_file():
+        parser.error(f"Collection data does not exist: {args.collection_data}")
+    if any(update < 0 for update in args.save_updates):
+        parser.error("Checkpoint updates must be non-negative")
     if args.output_dir.name == "belief_actor_20261125_s0_1k":
         args.output_dir = args.output_dir.with_name(f"belief_actor_{args.stage}_20261125_s0_1k")
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -250,12 +268,16 @@ def main() -> None:
         task, spec = env.adapter.task, env.adapter.task.spec
     finally:
         env.close()
-    print("Collecting causal actor histories", flush=True)
-    data = collect_histories(args.policy_checkpoint, device=args.device, num_envs=args.num_envs,
-                             steps=args.collection_steps, shock_step=args.shock_step, seed=args.seed,
-                             world_model_path=args.world_model_checkpoint,
-                             initial_actor_checkpoint=args.initial_actor_checkpoint)
-    torch.save(data, args.output_dir / "belief_actor_data.pt")
+    if args.collection_data is None:
+        print("Collecting causal actor histories", flush=True)
+        data = collect_histories(args.policy_checkpoint, device=args.device, num_envs=args.num_envs,
+                                 steps=args.collection_steps, shock_step=args.shock_step, seed=args.seed,
+                                 world_model_path=args.world_model_checkpoint,
+                                 initial_actor_checkpoint=args.initial_actor_checkpoint)
+        torch.save(data, args.output_dir / "belief_actor_data.pt")
+    else:
+        print(f"Loading causal actor histories from {args.collection_data}", flush=True)
+        data = torch.load(args.collection_data, map_location="cpu", weights_only=True)
     (args.output_dir / "belief_actor_config.json").write_text(
         json.dumps(vars(args), default=str, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(json.dumps({"history_shape": list(data["history"].shape),
@@ -267,7 +289,7 @@ def main() -> None:
                    learning_rate=args.learning_rate, minimum_training_seconds=args.minimum_training_seconds,
                    seed=args.seed, output_dir=args.output_dir, source_checkpoint=args.policy_checkpoint,
                    world_model_checkpoint=args.world_model_checkpoint,
-                   initial_actor_checkpoint=args.initial_actor_checkpoint)
+                   initial_actor_checkpoint=args.initial_actor_checkpoint, save_updates=args.save_updates)
     (args.output_dir / "belief_actor_summary.json").write_text(
         json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(json.dumps({"output_dir": str(args.output_dir.resolve()), **result}, ensure_ascii=False), flush=True)
