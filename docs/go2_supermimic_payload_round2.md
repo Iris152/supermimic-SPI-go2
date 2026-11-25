@@ -114,6 +114,8 @@ s31 的四步下置信界刚好超过 0.50，因此只对 s31 执行受限残差
 
 ## 9. 代码、测试和版本
 
+实验实现提交为 commit 7ae66a8。
+
 主要新增模块如下。
 
 - [payload_round2_data.py](/home/a/文档/supermimic-go2/quadruped_lab-main/src/tasks/locomotion/go2_supermimic/rl/payload_round2_data.py)：同起点状态复制、质量分叉和扰动探针。
