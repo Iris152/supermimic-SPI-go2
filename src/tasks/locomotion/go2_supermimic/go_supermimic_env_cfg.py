@@ -121,7 +121,7 @@ def validate_config(cfg: Go2ReferenceCfg) -> None:
 
 
 def make_go2_supermimic_env_cfg(
-    cfg: Go2ReferenceCfg | None = None, *, terrain_map: TerrainMap | None = None,
+    cfg: Go2ReferenceCfg | None = None, *, terrain_map: TerrainMap | None = None, payload_context: bool = False,
 ) -> ManagerBasedRlEnvCfg:
     """返回可直接构造MjLab环境的配置，不复用任何PPO任务内部实现。"""
     cfg = deepcopy(cfg) if cfg is not None else Go2ReferenceCfg()
@@ -205,7 +205,7 @@ def make_go2_supermimic_env_cfg(
                 "ranges": {axis: tuple(domain.com_range[name]) for axis, name in enumerate(("x", "y", "z"))},
             }),
         })
-    if cfg.payload.enabled:
+    if cfg.payload.enabled and not payload_context:
         events["payload_mass"] = EventTermCfg(func=envs_mdp.dr.body_mass, mode="startup", params={
             "asset_cfg": SceneEntityCfg("robot", body_names=("base",)),
             "operation": "add", "ranges": tuple(cfg.payload.initial_mass_range_kg),

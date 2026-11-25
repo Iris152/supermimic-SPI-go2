@@ -32,12 +32,17 @@ class Imagination:
         self._return_kernel = (compile_kernel(self._lambda_returns, config.compile_backend)
                                if config.compile_imagination else self._lambda_returns)
 
-    def _step(self, state: TaskState, history: Tensor):
-        action = self.actor(history)
+    def _step(self, state: TaskState, history: Tensor, belief: Tensor | None):
+        action = (self.actor.forward_belief(history, belief[:, 0], belief[:, 1])
+                  if belief is not None and hasattr(self.actor, "forward_belief") else self.actor(history))
         with torch.no_grad():
             features = self.task.privileged(state)
+        if belief is not None and hasattr(self.model, "imagine_step") and hasattr(self.actor, "forward_belief"):
+            predicted, frame = self.model.imagine_step(self.task, state, history, action, self.task.cfg)
+            failure = self.task.soft_termination(predicted)
+            reward = self.task.reward(state, action, predicted, failure)
+            return predicted, append_history(history, frame), reward, failure, features
         if hasattr(self.actor, "estimate_embodiment"):
-            # 想象动力学只读取因果历史估计，不使用TaskState内的仿真标签。
             embodiment_hat = self.actor.estimate_embodiment(history).detach()
             predicted = self.model(state, action, embodiment_hat=embodiment_hat)
         else:
@@ -47,15 +52,18 @@ class Imagination:
         frame = self.task.observe(predicted, noisy=True)
         return predicted, append_history(history, frame), reward, failure, features
 
-    def rollout(self, seed) -> ImaginedData:
+    def rollout(self, seed, belief: Tensor | None = None) -> ImaginedData:
         cfg = self.config
         state, history = seed.state, seed.history
+        if belief is None and hasattr(self.actor, "forward_belief"):
+            known_mass = self.task.embodiment_mass(state).detach()
+            belief = torch.stack((known_mass, torch.full_like(known_mass, 0.02)), dim=-1)
         survival = torch.ones(history.shape[0], device=history.device)
         discounted = torch.zeros_like(survival)
         rewards, failures, features, survivals = [], [], [], []
         for step in range(cfg.horizon):
             survivals.append(survival)
-            state, history, reward, failure, feature = self.step(state, history)
+            state, history, reward, failure, feature = self.step(state, history, belief)
             discounted = discounted + cfg.gamma ** step * survival * reward
             survival = survival * (1 - failure)
             rewards.append(reward.detach())

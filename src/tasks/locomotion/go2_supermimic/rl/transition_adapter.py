@@ -37,13 +37,14 @@ class Go2TransitionAdapter:
     # ---------- 初始化 ----------
 
     def __init__(self, cfg=None, *, device="cpu", play=False, render_mode=None,
-                 video_height=None, video_width=None, no_terminations=False):
-        self.cfg = resolve_go2_supermimic_cfg(cfg, play=play)
+                 video_height=None, video_width=None, no_terminations=False, payload_context=False):
+        self.cfg = resolve_go2_supermimic_cfg(cfg, play=play, payload_context=payload_context)
         self.play = play
         self.no_terminations = no_terminations
         self.map = TerrainMap(self.cfg.terrain)
         factory = unitree_go2_flat_env_cfg if self.cfg.terrain.mode == "flat" else unitree_go2_rough_env_cfg
-        env_cfg = factory(play=play, go2_cfg=self.cfg, terrain_map=self.map)
+        env_cfg = factory(play=play, go2_cfg=self.cfg, terrain_map=self.map,
+                          payload_context=payload_context)
         if no_terminations:
             env_cfg.terminations = {}
         if video_height is not None:
@@ -182,16 +183,26 @@ class Go2TransitionAdapter:
     @torch.no_grad()
     def schedule_payload_shock(self, *, step: int, increment_kg: float = 5.0, env_ids=None):
         """为评测／演示设置确定性突变；策略接口不返回真实载荷标签。"""
-        if isinstance(step, bool) or not isinstance(step, int) or step < 1:
-            raise ValueError("Payload shock step must be a positive integer")
         if not torch.isfinite(torch.tensor(increment_kg)) or increment_kg <= 0:
             raise ValueError("Payload increment must be positive and finite")
+        self.schedule_base_mass_change(step=step, delta_kg=increment_kg, env_ids=env_ids)
+
+    @torch.no_grad()
+    def schedule_base_mass_change(self, *, step: int, delta_kg: float, env_ids=None):
+        """为评测设置机身质量增减事件；状态标签不会进入策略调用。"""
+        if isinstance(step, bool) or not isinstance(step, int) or step < 1:
+            raise ValueError("Base mass change step must be a positive integer")
+        if not torch.isfinite(torch.tensor(delta_kg)) or delta_kg == 0:
+            raise ValueError("Base mass change must be nonzero and finite")
         ids = (torch.arange(self.num_envs, device=self.device) if env_ids is None else
                torch.as_tensor(env_ids, dtype=torch.long, device=self.device))
         if ids.ndim != 1 or (ids < 0).any() or (ids >= self.num_envs).any():
             raise ValueError("Payload shock environment IDs are invalid")
+        current_mass = self.raw_env.sim.model.body_mass[ids, self._payload_body_id]
+        if (current_mass + delta_kg <= 0).any():
+            raise ValueError("Base mass change must leave every selected body with positive mass")
         self._payload_event_step[ids] = step
-        self._payload_event_delta[ids] = increment_kg
+        self._payload_event_delta[ids] = delta_kg
 
     @torch.no_grad()
     def _apply_scheduled_payload(self):
@@ -322,7 +333,8 @@ class Go2TransitionAdapter:
 
 
 def make_go2_supermimic_env(cfg=None, *, device="cpu", play=False, render_mode=None,
-                           video_height=None, video_width=None, no_terminations=False):
+                           video_height=None, video_width=None, no_terminations=False, payload_context=False):
     """创建可直接交给SuperMimicRunner的真实Go2采集环境。"""
     return Go2TransitionAdapter(cfg, device=device, play=play, render_mode=render_mode,
-                                video_height=video_height, video_width=video_width, no_terminations=no_terminations)
+                                video_height=video_height, video_width=video_width,
+                                no_terminations=no_terminations, payload_context=payload_context)

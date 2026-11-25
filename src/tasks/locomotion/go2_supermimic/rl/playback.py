@@ -218,7 +218,7 @@ def _restore_curriculum(adapter, checkpoint):
 def make_playback(task_id, *, checkpoint_file=None, agent="trained", num_envs=None, device="cpu",
                   render_mode=None, video_height=None, video_width=None, no_terminations=False,
                   camera_azimuth=None, camera_elevation=None, camera_distance=None, initial_yaw=None,
-                  terrain_family=None, terrain_level=None):
+                  terrain_family=None, terrain_level=None, payload_context=False):
     """返回已重置的播放环境与确定性盲策略策略，不创建训练组件。"""
     if task_id not in TASK_MODES:
         raise ValueError(f"Unknown Go2 SuperMimic task: {task_id}")
@@ -250,7 +250,7 @@ def make_playback(task_id, *, checkpoint_file=None, agent="trained", num_envs=No
     adapter = _PlaybackTransitionAdapter(
         cfg, device=device, play=True, render_mode=render_mode, video_height=video_height,
         video_width=video_width, no_terminations=no_terminations,
-        terrain_family=terrain_family, terrain_level=terrain_level,
+        terrain_family=terrain_family, terrain_level=terrain_level, payload_context=payload_context,
     )
     try:
         model = build_playback_policy(source, adapter) if source is not None else None

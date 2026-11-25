@@ -1,0 +1,14 @@
+{
+  "policy_checkpoint": "logs/supermimic/go2_supermimic/2026-11-20_00-44-13_501786_payload-posture-v2-s0-20k/model_20000.pt",
+  "device": "cuda:0",
+  "num_envs": 16,
+  "collection_steps": 800,
+  "shock_step": 120,
+  "paired_rollouts": 32,
+  "paired_steps": 160,
+  "updates": 40000,
+  "minimum_training_seconds": 600.0,
+  "batch_size": 256,
+  "hidden_dim": 128,
+  "seed": 31
+}

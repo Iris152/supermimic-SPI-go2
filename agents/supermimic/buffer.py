@@ -15,10 +15,11 @@ from .interfaces import TaskState
 class Seed:
     state: TaskState
     history: Tensor
+    belief: Tensor | None = None
 
     def index(self, index):
         """分批保留种子协议；带外感受状态的种子覆写此方法。"""
-        return Seed(self.state.index(index), self.history[index])
+        return Seed(self.state.index(index), self.history[index], None if self.belief is None else self.belief[index])
 
 
 @dataclass

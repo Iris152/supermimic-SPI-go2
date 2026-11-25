@@ -16,6 +16,7 @@ MUJOCO_LOG.TXT
 !/tests/training/
 /tests/training/*
 !/tests/training/test_go2_payload_posture_training.py
+!/tests/training/test_go2_online_payload_world_model.py
 
 # 本地一次性分析、实验及参考项目调研工具；可复用工具源码正常跟踪
 /tools/analyze_supermimic_s1_s2_performance.py
