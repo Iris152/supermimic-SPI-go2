@@ -393,7 +393,7 @@ def run_closed_loop(
     mass_action_rule: Literal["point", "quadrature"] = "point",
     world_target_coordinate: Literal["encoder", "physical"] = "encoder", record_histories: bool = True,
     record_diagnostics: bool = True, measure_timing: bool = True, payload_context: bool = False,
-    control_family: str | None = None,
+    control_family: str | None = None, record_qpos: bool = False,
 ) -> dict:
     """返回metadata、steps和episode；steps是含首尾边界的[T+1,N,...] CPU张量。
 
@@ -406,6 +406,7 @@ def run_closed_loop(
     时刻t的history仅截止t；已发encoder目标经过可选额外控制步FIFO后传给native PD，
     native执行器自己的物理步delay保持原设置。世界模型使用过去实际传入PD的目标。
     physical坐标只为旧模型复现保留；它扣除了仿真encoder bias并在metadata明确标注。
+    record_qpos仅保存同一控制边界的MuJoCo位姿，供离屏渲染。
     """
     if method not in ("baseline", "fixed", "oracle", "gru", "world_model", "frozen"):
         raise ValueError("Unsupported Round 2 policy input method")
@@ -509,11 +510,15 @@ def run_closed_loop(
         if record_histories:
             allocate("world_history", (20, 42))
             allocate("actor_history", tuple(observations["history"].shape[1:]))
+        if record_qpos:
+            allocate("qpos", (sim.mj_model.nq,))
         allocate("reset_encoder_target", (12,))
         local_base, _ = adapter.robot.find_bodies(("base",), preserve_order=True)
         failed = torch.zeros(num_envs, dtype=torch.bool, device=target_device)
         initial_yaw = adapter.robot.data.heading_w.clone()
         for step in range(count + 1):
+            if record_qpos:
+                log["qpos"][step] = sim.data.qpos
             force = sensor.new_zeros((num_envs, 3))
             active_delay_values = torch.full_like(delay, scenario.delay_steps)
             active_friction = base_foot_friction.clone()

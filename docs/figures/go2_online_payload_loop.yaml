@@ -1,0 +1,88 @@
+figure:
+  id: go2-online-payload-loop
+  venue: cvpr
+  width: double
+  font: helvetica
+  pptx_app: office
+  pad: 5
+layout: col
+gap: 8
+panels:
+  - id: offline
+    title: A  Offline preparation
+    title_pos: above
+    title_align: left
+    title_italic: false
+    frame: region
+    pad: 5
+    body:
+      - row:
+          gap: 20
+          align: center
+          body:
+            - {id: collect, text: "Frozen Actor\npaired rollout data", role: encoder, w: 100, h: 38}
+            - {id: fit, text: "Train world model\nobservation + response", role: core, w: 99, h: 38}
+            - {id: frozen, text: "Freeze predictor\n+ residual scales", role: decoder, w: 95, h: 38}
+            - {id: scene, shape: image, src: go2_before_mass_step.png, w: 78, h: 46, caption: "Simulation snapshot"}
+  - id: identify
+    title: B  Online identification  |  every 80 ms
+    title_pos: above
+    title_align: left
+    title_italic: false
+    frame: region
+    pad: 5
+    body:
+      - row:
+          gap: 19
+          align: center
+          body:
+            - id: data
+              col:
+                gap: 7
+                body:
+                  - {id: hist, text: "20-frame history\n+ 4 executed goals", role: encoder, w: 90, h: 34}
+                  - {id: measured, text: "Measured observations\n4 control steps", role: encoder, w: 90, h: 32}
+            - {id: world, text: "Frozen 4-step predictor\n+ mass derivative", role: core, w: 98, h: 50}
+            - {id: search, text: "Residual search\n+ acceptance gates", role: core, w: 99, h: 50}
+            - {id: belief, text: "Mass estimate\nmean + uncertainty", role: decoder, w: 104, h: 50}
+  - id: control
+    title: C  Control
+    title_pos: above
+    title_align: left
+    title_italic: false
+    frame: region
+    pad: 5
+    body:
+      - row:
+          gap: 20
+          align: center
+          body:
+            - {id: robot, text: "Go2 simulation\nsensors + joint motion", role: encoder, w: 102, h: 40, caption: "feedback to policy", caption_size: 7}
+            - {id: pd, text: "Joint goals\n+ PD control", role: decoder, w: 95, h: 40}
+            - {id: actor, text: "Same Actor  |  20 ms\nconditioned on mean", role: decoder, w: 99, h: 40}
+            - {id: actor_input, text: "Go2 policy history\n+ velocity command", role: encoder, w: 100, h: 40}
+edges:
+  - {from: collect, to: fit}
+  - {from: fit, to: frozen}
+  - {from: frozen.s, to: world.n, route: vh, dash: true}
+  - {from: hist, to: world}
+  - {from: measured.s, to: search.s, route: bus, bend: 12}
+  - {from: world, to: search}
+  - {from: search, to: belief}
+  - {from: search.n, to: world.n, route: bus, bend: 14, label: "candidate mass", label_dy: 12}
+  - {from: belief.n, to: search.n, route: bus, bend: 14, label: "prior mean, uncertainty", label_dy: 12}
+  - {from: belief.s, to: actor.n, route: vh, label: "mean mass", label_dy: -4}
+  - {from: actor_input, to: actor}
+  - {from: actor, to: pd}
+  - {from: pd, to: robot}
+  - {from: robot.w, to: measured.w, route: bus, bend: 13}
+legend:
+  corner: ne
+  items:
+    - {text: "frozen weights", kind: dashed, color: black}
+caption: >-
+  The offline world model is trained on walking windows and same-state mass
+  pairs. During deployment it predicts four observations for candidate masses;
+  measured residuals and the mass derivative update the estimate. The mean mass
+  conditions the same frozen actor while uncertainty stays in the estimator. Sensors
+  and issued joint goals provide the history for the next window.
