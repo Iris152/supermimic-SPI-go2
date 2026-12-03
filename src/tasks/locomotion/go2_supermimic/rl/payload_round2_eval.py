@@ -236,28 +236,30 @@ class _CausalWindows:
     def __init__(self, estimator, sensor: Tensor, previous_target: Tensor, *, timing: bool, diagnostics: bool):
         self.estimator = estimator
         self.length = int(estimator.model.history_length)
+        self.stride = getattr(estimator, "window_stride_steps", 4)
         token = torch.cat((sensor, previous_target), -1)
         self.history = token[:, None].repeat(1, self.length, 1)
         self.age = torch.zeros(sensor.shape[0], dtype=torch.long, device=sensor.device)
         self.last_update = torch.zeros_like(self.age)
         self.last_accept = torch.zeros_like(self.age)
         self.actions, self.observations = [], []
+        self.starts, self.transition_valid = [], []
         self.timing, self.diagnostics = timing, diagnostics
         self.latest: dict[str, Tensor] = {}
 
     def advance(self, target: Tensor, sensor: Tensor, done: Tensor, boundary_step: int, frozen: Tensor,
                 reset_target: Tensor | None = None):
-        if not self.actions:
-            self.start = self.history.clone()
-            self.valid = self.age >= self.length
-        self.valid &= ~done & torch.isfinite(sensor).all(-1) & torch.isfinite(target).all(-1)
+        finite = torch.isfinite(sensor).all(-1) & torch.isfinite(target).all(-1)
+        self.starts.append((self.history, self.age >= self.length))
+        self.transition_valid.append(~done & finite)
         self.actions.append(target.clone())
         self.observations.append(sensor.clone())
         token = torch.cat((sensor, target), -1)
         self.history = torch.cat((self.history[:, 1:], token[:, None]), 1)
         reset_token = token if reset_target is None else torch.cat((sensor, reset_target), -1)
         self.history[done] = reset_token[done, None].expand(-1, self.length, -1)
-        self.age = torch.where(done, 0, self.age + 1)
+        restart = done | ~finite if self.stride == 1 else done
+        self.age = torch.where(restart, 0, self.age + 1)
         self.estimator.reset(done)
         for value in self.latest.values():
             if isinstance(value, Tensor) and value.ndim > 0 and value.shape[0] == done.shape[0]:
@@ -272,20 +274,23 @@ class _CausalWindows:
         if len(self.actions) != 4:
             return None
         actions, observations = torch.stack(self.actions, 1), torch.stack(self.observations, 1)
-        valid = self.valid & ~frozen
+        start, ready = self.starts[0]
+        available = ready & torch.stack(self.transition_valid).all(0)
+        valid = available & ~frozen
         old_mean, old_variance = self.estimator.mean.clone(), self.estimator.variance.clone()
-        update = {"valid": valid.clone(), "available": self.valid.clone(), "frozen": frozen.clone(),
+        update = {"valid": valid.clone(), "available": available, "frozen": frozen.clone(),
                   "prior_mean_kg": old_mean, "prior_variance_kg2": old_variance,
                   "window_start_step": torch.full_like(self.age, boundary_step - 4),
                   "window_end_step": torch.full_like(self.age, boundary_step)}
         if valid.any():
             if self.diagnostics:
                 diagnostic, seconds = _timed(
-                    lambda: _world_diagnostics(self.estimator.model, self.start, actions, observations, old_mean),
+                    lambda: _world_diagnostics(self.estimator.model, start, actions, observations, old_mean),
                     sensor.device, self.timing)
                 update.update(diagnostic)
                 update["diagnostics_batch_seconds"] = sensor.new_full((sensor.shape[0],), seconds)
-            result, seconds = _timed(lambda: self.estimator.update(self.start, actions, observations, valid=valid),
+            clock = {"boundary_step": boundary_step} if self.stride == 1 else {}
+            result, seconds = _timed(lambda: self.estimator.update(start, actions, observations, valid=valid, **clock),
                                      sensor.device, self.timing)
             update.update(result)
             update["estimator_batch_seconds"] = sensor.new_full((sensor.shape[0],), seconds)
@@ -296,10 +301,13 @@ class _CausalWindows:
             self.last_update[valid] = boundary_step
             self.last_accept[accepted] = boundary_step
         else:
+            invalidate = getattr(self.estimator, "invalidate_evidence", None)
+            if invalidate is not None:
+                invalidate(~valid)
             accepted = torch.zeros_like(valid)
             update["accepted"] = accepted
         reason = torch.full_like(self.age, 7)
-        reason[~self.valid] = 1
+        reason[~available] = 1
         reason[frozen] = 6
         if "information" in update:
             reason[valid & (update["information"] < getattr(self.estimator, "minimum_information", 0.0))] = 2
@@ -313,8 +321,8 @@ class _CausalWindows:
         update["mean_kg"] = self.estimator.mean.clone()
         update["variance_kg2"] = self.estimator.variance.clone()
         self.latest = update
-        self.actions.clear()
-        self.observations.clear()
+        del self.actions[:self.stride], self.observations[:self.stride]
+        del self.starts[:self.stride], self.transition_valid[:self.stride]
         return update
 
 
@@ -682,7 +690,7 @@ def run_closed_loop(
             "format": "go2_payload_round2_run_v1", "scenario": asdict(scenario), "method": method,
             "seed": seed, "num_envs": num_envs, "policy_checkpoint": str(path), "device": str(target_device),
             "episode_seed": seed, "physics_seed": runtime_seed,
-            "mass_estimate_publish_period_steps": (4 if method in ("world_model", "frozen") else 1),
+            "mass_estimate_publish_period_steps": window.stride if window is not None else 1,
             "control_dt_s": dt, "steps": count, "world_target_coordinate": world_target_coordinate,
             "initial_belief_kg": initial_belief_kg, "initial_variance_kg2": initial_variance_kg2,
             "fixed_mass_kg": fixed_mass_kg, "variance_override": variance_override, "mass_action_rule": mass_action_rule,
