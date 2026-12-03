@@ -88,15 +88,22 @@ def cases(seed: int):
             for case in cases]
 
 
-def candidates():
+def candidates(*, extended=False):
     base = Round4FilterConfig()
-    return {
+    grid = {
         "fast_default": base,
         "fast_two": replace(base, fast_required_new_frames=2),
         "fast_four": replace(base, fast_required_new_frames=4),
         "fast_conservative": replace(base, fast_proposal_min_gain=0.15, fast_required_new_frames=4,
                                      fast_new_frame_min_gain=0.04, fast_aggregate_min_gain=0.10),
     }
+    if extended:
+        grid["fast_short"] = replace(base, fast_proposal_min_gain=0.025, fast_new_frame_min_gain=0.005,
+                                     fast_aggregate_min_gain=0.015, fast_required_new_frames=2,
+                                     fast_max_age_steps=6)
+        grid["fast_stable"] = replace(base, fast_proposal_min_gain=0.08, fast_new_frame_min_gain=0.03,
+                                      fast_aggregate_min_gain=0.06, fast_required_new_frames=5)
+    return grid
 
 
 def factories(fast: Round4FilterConfig):
@@ -129,9 +136,9 @@ def experiment_protocol(args):
         "checkpoints": {key: str(getattr(args, key).resolve()) for key in ("world", "gru", "actor", "original")},
         "development_source": str(args.development.resolve()),
         "development_seeds": list(DEV_SEEDS),
-        "heldout_seeds": list(HELDOUT_SEEDS),
+        "heldout_seeds": list(args.heldout_seeds),
         "episodes_per_seed": NUM_ENVS,
-        "development_grid": {name: asdict(config) for name, config in candidates().items()},
+        "development_grid": {name: asdict(config) for name, config in candidates(extended=args.extended_grid).items()},
         "original": asdict(FILTER_OPTIONS["local_low_q"]),
         "sliding": asdict(Round4FilterConfig()),
         "simulation_device": args.device,
@@ -196,7 +203,7 @@ def lock_selection(args, grid, rows, path):
             "git_head": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
             "checkpoints": {key: str(getattr(args, key).resolve()) for key in ("world", "gru", "actor", "original")},
             "dev_source": str(args.development.resolve()), "development_seeds": DEV_SEEDS,
-            "heldout_seeds": HELDOUT_SEEDS, "episodes_per_seed": NUM_ENVS,
+            "heldout_seeds": args.heldout_seeds, "episodes_per_seed": NUM_ENVS,
             "rule": "Prefer <=10pp alarm regression versus sliding on each constant case, then minimize excess, "
                     "maximize worst-direction success, maximize total success, minimize mean steady MAE.",
             "candidates": scores, "selected": {"name": label, **scores[label]}}
@@ -219,7 +226,7 @@ def tune(args, world, gru):
         read_lock(args)
         print(f"Using existing development lock: {selection}", flush=True)
         return
-    grid = candidates()
+    grid = candidates(extended=args.extended_grid)
     methods = factories(Round4FilterConfig())
     methods.pop("fast")
     methods.update({label: partial(FastMassEstimator, config=config) for label, config in grid.items()})
@@ -230,7 +237,7 @@ def tune(args, world, gru):
             for label in (*methods, "gru"):
                 replay = save_replay(args.output / "development", run, case.name, seed, label, world, args,
                                      factory=methods.get(label), gru=gru if label == "gru" else None)
-                rows.extend(episode_rows(run, "development", label, replay, model_seed=31))
+                rows.extend(episode_rows(run, "development", label, replay, model_seed=args.model_seed))
             print(f"Completed development replay {case.name} seed={seed}", flush=True)
     json_save(args.output / "development_episodes.json", rows)
     json_save(args.output / "development_summary.json", summarize_rows(rows))
@@ -241,7 +248,7 @@ def heldout(args, world, actor, gru):
     lock = read_lock(args)
     methods = factories(Round4FilterConfig(**lock["selected"]["config"]))
     replay_rows, closed_rows = [], []
-    for seed in HELDOUT_SEEDS:
+    for seed in args.heldout_seeds:
         for case in cases(seed):
             file = args.output / "fixed_source" / case.name / f"seed_{seed}.pt"
             if not file.exists():
@@ -250,7 +257,7 @@ def heldout(args, world, actor, gru):
             for label in METHODS:
                 replay = save_replay(args.output / "heldout_replay", fixed, case.name, seed, label, world, args,
                                      factory=methods.get(label), gru=gru if label == "gru" else None)
-                replay_rows.extend(episode_rows(fixed, "heldout_replay", label, replay, model_seed=31))
+                replay_rows.extend(episode_rows(fixed, "heldout_replay", label, replay, model_seed=args.model_seed))
                 path = args.output / "heldout_closed" / case.name / label / f"seed_{seed}.pt"
                 if not path.exists():
                     method = "gru" if label == "gru" else "world_model"
@@ -258,7 +265,7 @@ def heldout(args, world, actor, gru):
                                    gru_reference=gru, estimator_factory=methods.get(label))
                     run["metadata"].update(estimator_variant=label, selection_locked_at=lock["locked_at"])
                     save(path, run)
-                closed_rows.extend(episode_rows(read(path), "heldout_closed", label, model_seed=31))
+                closed_rows.extend(episode_rows(read(path), "heldout_closed", label, model_seed=args.model_seed))
                 print(f"Completed held-out replay and closed loop {case.name} {label} seed={seed}", flush=True)
     for name, rows in (("heldout_replay", replay_rows), ("heldout_closed", closed_rows)):
         json_save(args.output / f"{name}_episodes.json", rows)
@@ -274,6 +281,34 @@ def simulate(args, actor, scenario, seed, *, record_histories=False, **kwargs):
     )
 
 
+def reference_replay(args):
+    """固定 80 ms 更新规则，比较只替换世界模型前后的同轨迹表现。"""
+    read_lock(args)
+    old_world = load_world(WORLD, args.device)
+    if old_world.action_coordinates != "encoder":
+        raise ValueError("The original reference must use encoder targets")
+    rows = []
+    traces = {name: {"old_world": [], "matched_world": []}
+              for name in ("step_0_to_5kg", "step_5_to_0kg", "push_5kg")}
+    factory = factories(Round4FilterConfig())["original"]
+    for seed in args.heldout_seeds:
+        for case in cases(seed):
+            run = read(args.output / "fixed_source" / case.name / f"seed_{seed}.pt")
+            old = save_replay(args.output / "heldout_replay", run, case.name, seed, "old_world",
+                              old_world, args, factory=factory)
+            matched = read(args.output / "heldout_replay" / case.name / "original" / f"seed_{seed}.pt")
+            # model_seed 在这里标识配对实验组，两个方法共享仿真回合编号。
+            rows.extend(episode_rows(run, "model_comparison", "old_world", old, model_seed=args.model_seed))
+            rows.extend(episode_rows(run, "model_comparison", "matched_world", matched, model_seed=args.model_seed))
+            if case.name in traces:
+                traces[case.name]["old_world"].append((run, old))
+                traces[case.name]["matched_world"].append((run, matched))
+    json_save(args.output / "world_comparison_episodes.json", rows)
+    json_save(args.output / "world_comparison_summary.json", summarize_rows(rows, baseline_label="old_world"))
+    names = {"old_world": "Previous world model", "matched_world": "Matched world model"}
+    plot_group_diagnostics(traces, args.output / "world_comparison_grid_local_published.png", label_names=names)
+
+
 def plots(args):
     names = {"original": "Original 80 ms", "sliding": "Sliding 20 ms", "fast": "Sliding + fast", "gru": "GRU"}
     scenarios = ("step_0_to_5kg", "step_5_to_0kg", "push_5kg")
@@ -281,7 +316,7 @@ def plots(args):
         traces = {}
         for scenario in scenarios:
             traces[scenario] = {label: [] for label in METHODS}
-            for seed in HELDOUT_SEEDS:
+            for seed in args.heldout_seeds:
                 if phase == "heldout_replay":
                     fixed = read(args.output / "fixed_source" / scenario / f"seed_{seed}.pt")
                 for label in METHODS:
@@ -301,8 +336,9 @@ def benchmark(args, world, gru):
     results = {}
     for label in METHODS:
         samples = []
-        for case in cases(HELDOUT_SEEDS[0]):
-            run = read(args.output / "fixed_source" / case.name / f"seed_{HELDOUT_SEEDS[0]}.pt")
+        seed = args.heldout_seeds[0]
+        for case in cases(seed):
+            run = read(args.output / "fixed_source" / case.name / f"seed_{seed}.pt")
             # 只传入接口需要的本体量。辅助元数据、事件类型及真值均不送入计时器。
             source = run["steps"]
             inputs = {key: source[key][:, :1] for key in
@@ -328,7 +364,7 @@ def benchmark(args, world, gru):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("development", "heldout", "timing", "plots"))
+    parser.add_argument("phase", choices=("development", "heldout", "reference", "timing", "plots"))
     parser.add_argument("--output", type=Path, default=Path("logs/round4/go2_payload_fast"))
     parser.add_argument("--development", type=Path, default=DEVELOPMENT)
     parser.add_argument("--original", type=Path, default=ORIGINAL)
@@ -336,13 +372,23 @@ def main():
     parser.add_argument("--gru", type=Path, default=GRU)
     parser.add_argument("--world", type=Path, default=WORLD)
     parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--heldout-seeds", type=int, nargs="+", default=HELDOUT_SEEDS)
+    parser.add_argument("--extended-grid", action="store_true")
     args = parser.parse_args()
+    if (len(set(args.heldout_seeds)) != len(args.heldout_seeds)
+            or set(args.heldout_seeds) & set(DEV_SEEDS)
+            or min(args.heldout_seeds) < 0):
+        parser.error("Held-out seeds must be unique, nonnegative and disjoint from development")
     args.output.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(2)
     if args.phase == "plots":
         plots(args)
         return
     check_protocol(args)
+    args.model_seed = read(args.world).get("seed")
+    if args.phase == "reference":
+        reference_replay(args)
+        return
     world = load_world(args.world, args.device)
     if world.action_coordinates != "encoder":
         raise ValueError("Round 4 requires an encoder-target world model")

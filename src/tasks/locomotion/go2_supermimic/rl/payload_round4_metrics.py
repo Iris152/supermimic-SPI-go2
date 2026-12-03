@@ -266,6 +266,9 @@ def episode_rows(run: dict, experiment: str, label: str, estimate: dict | None =
             record[f"{direction}_entry_by_0p5_count"] = sum(item["entry_by_deadline"] for item in block)
             record[f"{direction}_success_count"] = sum(item["entry_and_hold"] for item in block)
             record[f"{direction}_confirmed_by_0p5_count"] = sum(item["confirmed_by_deadline"] for item in block)
+            record[f"{direction}_preidentified_count"] = sum(item["preidentified"] for item in block)
+            record[f"{direction}_verified_success_count"] = sum(item["preidentified"] and item["entry_and_hold"]
+                                                                for item in block)
             for name in ("raw_grid", "local_candidate"):
                 prefix = f"{direction}_{name}"
                 record[f"{prefix}_entry_by_0p5_count"] = sum(item.get(f"{name}_entry_by_0p5", False)
@@ -277,10 +280,6 @@ def episode_rows(run: dict, experiment: str, label: str, estimate: dict | None =
                 record[f"{prefix}_entry_delay_s"] = block[0].get(f"{name}_entry_delay_s") if block else None
             for name in ("first_entry_delay_s", "sustained_entry_delay_s", "confirmed_delay_s", "pre_mae_kg"):
                 record[f"{direction}_{name}"] = block[0][name] if block else None
-        unloaded = by_direction["unload"]
-        record["unload_preidentified_count"] = sum(item["preidentified"] for item in unloaded)
-        record["unload_verified_success_count"] = sum(item["preidentified"] and item["entry_and_hold"]
-                                                       for item in unloaded)
 
         constant: list[tuple[bool | None, bool | None]] = []
         if not mass_events:
@@ -373,8 +372,12 @@ def _aggregate(rows: Sequence[dict]) -> dict:
     for direction in ("load", "unload"):
         for name, count in (("entry_by_0p5", f"{direction}_entry_by_0p5_count"),
                             ("success", f"{direction}_success_count"),
-                            ("confirmed_by_0p5", f"{direction}_confirmed_by_0p5_count")):
+                            ("confirmed_by_0p5", f"{direction}_confirmed_by_0p5_count"),
+                            ("preidentified", f"{direction}_preidentified_count"),
+                            ("verified_success", f"{direction}_verified_success_count")):
             result.update(_counts(rows, f"{direction}_{name}", count, f"{direction}_event_count"))
+        result.update(_counts(rows, f"{direction}_conditional_success", f"{direction}_verified_success_count",
+                              f"{direction}_preidentified_count"))
         for name in ("raw_grid", "local_candidate"):
             prefix = f"{direction}_{name}_entry_by_0p5"
             result.update(_counts(rows, prefix, f"{prefix}_count", f"{prefix}_denominator"))
@@ -384,9 +387,6 @@ def _aggregate(rows: Sequence[dict]) -> dict:
             result[f"{direction}_median_{name}"] = float(np.median(values)) if values else None
             result[f"{direction}_{name}_observed_count"] = len(values)
     for prefix, count, denominator in (
-        ("unload_preidentified", "unload_preidentified_count", "unload_event_count"),
-        ("unload_verified_success", "unload_verified_success_count", "unload_event_count"),
-        ("unload_conditional_success", "unload_verified_success_count", "unload_preidentified_count"),
         ("false_alarm", "false_alarm_count", "false_alarm_denominator"),
         ("absolute_false_alarm", "absolute_false_alarm_count", "absolute_false_alarm_denominator"),
         ("fast_proposed", "fast_proposed_count", "fast_proposed_update_count"),

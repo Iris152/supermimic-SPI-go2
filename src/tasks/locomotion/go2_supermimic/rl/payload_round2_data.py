@@ -16,12 +16,19 @@ from agents.supermimic.interfaces import TaskState
 from ..mdp.gait_rewards import gait_phase
 from ..mdp.reference_state import LEG_CONTACT_FORCE
 from ..mdp.state_spec import COMMAND_TIMER, CONTACT, CONTEXT_ENCODER_BIAS, CONTEXT_PAYLOAD_MASS
+from .checkpoints import load_playback_source
+from .deployment import checkpoint_actor
+from .payload_round2_eval import _make_playback
 from .playback import make_playback
 
 
 _PAIR_STEPS = 4
 _PROBE_STEPS = 32
 _HISTORY_STEPS = 20
+MATCHED_SCENARIOS = (
+    "constant_0kg", "constant_5kg", "step_0_to_5kg", "step_5_to_0kg", "constant_sampled_mass",
+)
+_MATCHED_SCENARIO_WEIGHTS = (0, 1, 2, 3, 3, 4)
 _STATE_FIELDS = ("physical", "memory", "command", "context")
 _INTEGRATION_FIELDS = (
     "time", "qpos", "qvel", "act", "history", "qacc_warmstart", "ctrl", "qfrc_applied",
@@ -181,6 +188,35 @@ def _fork_masses(parent_mass: Tensor, variant: Tensor):
     return torch.where(wide, 0.0, low), torch.where(wide, 5.0, high)
 
 
+def _matched_fork_masses(parent_mass: Tensor, variant: Tensor):
+    """加入包含母质量的单侧配对，同时保留大跨度和局部中心差分。"""
+    low, high = _fork_masses(parent_mass, variant % 4)
+    step = torch.where(variant == 5, -0.25, 0.5)
+    step = torch.where((parent_mass + step < 0) | (parent_mass + step > 6), -step, step)
+    alternative = parent_mass + step
+    one_sided = (variant == 5) | (variant == 7)
+    return (torch.where(one_sided, parent_mass.minimum(alternative), low),
+            torch.where(one_sided, parent_mass.maximum(alternative), high))
+
+
+def _matched_scenarios(rows: Tensor, steps: int, generator: torch.Generator):
+    """给独立母回合分配恒载、加载和较多卸载，事件边界在约四成处浮动。"""
+    size, device = rows.numel(), rows.device
+    scenario = rows.new_tensor(_MATCHED_SCENARIO_WEIGHTS)[rows % len(_MATCHED_SCENARIO_WEIGHTS)]
+    scenario = scenario[torch.randperm(size, generator=generator, device=device)]
+    perturb = (scenario == 4) & (rows % 3 != 0)
+    mode = torch.where(perturb, rows % 3, 0)
+    event_jitter = min(10, max(1, steps // 40))
+    event_step = int(0.4 * steps) + torch.randint(
+        -event_jitter, event_jitter + 1, (size,), generator=generator, device=device,
+    )
+    event_step = torch.where((scenario == 2) | (scenario == 3), event_step, -1)
+    mass = 6 * torch.rand(size, generator=generator, device=device)
+    mass = torch.where(scenario == 4, mass, torch.where((scenario == 1) | (scenario == 3), 5.0, 0.0))
+    event_mass = torch.where(scenario == 2, 5.0, 0.0)
+    return scenario, mode, event_step, mass, event_mass
+
+
 def _stack_state(sequence: list[TaskState], dim: int) -> TaskState:
     return TaskState(*(torch.stack([getattr(state, field) for state in sequence], dim) for field in _STATE_FIELDS))
 
@@ -199,7 +235,7 @@ def _window_metadata(task, state, rows, start, mode, event_step):
     }
 
 
-def _merge_windows(windows, count, generator, *, name, device):
+def _merge_windows(windows, count, generator, *, name, device, matched=False):
     if not windows:
         raise RuntimeError(f"No valid walking {name} were collected")
     batch = {field: torch.cat([window[field] for window in windows]) for field in windows[0]}
@@ -207,13 +243,19 @@ def _merge_windows(windows, count, generator, *, name, device):
         total = batch["history"].shape[0]
         if total < count:
             raise RuntimeError(f"Collected {total}/{count} walking {name}; increase steps or source worlds")
-        indices = torch.randperm(total, device=device, generator=generator)[:count]
+        if matched:
+            # 在全部有效快照中提高事件后第一秒的抽样概率，同时覆盖恒载与晚期状态。
+            early = (batch["event_age"] >= 0) & (batch["event_age"] < 50)
+            priority = torch.where(early & (batch["scenario"] == 3), 4.0, torch.where(early, 2.0, 1.0))
+            indices = torch.multinomial(priority, count, replacement=False, generator=generator)
+        else:
+            indices = torch.randperm(total, device=device, generator=generator)[:count]
         batch = {field: value[indices] for field, value in batch.items()}
     return {field: value.cpu() for field, value in batch.items()}
 
 
 @torch.no_grad()
-def _collect(env, policy, num_envs, steps, pairs, probes, seed):
+def _collect(env, policy, num_envs, steps, pairs, probes, seed, *, matched=False):
     adapter = env.adapter
     task = adapter.task
     device = adapter.device
@@ -234,6 +276,10 @@ def _collect(env, policy, num_envs, steps, pairs, probes, seed):
     mass = torch.linspace(0, 6, num_envs, device=device)[torch.randperm(num_envs, generator=generator, device=device)]
     mass = torch.where(event_kind == 0, 0.0, torch.where(event_kind == 1, 5.0, mass))
     event_mass = torch.where(event_kind == 0, 5.0, 0.0)
+    if matched:
+        scenario, mode, event_step, mass, event_mass = _matched_scenarios(rows, steps, generator)
+        first_failure = torch.full_like(rows, steps + 1)
+        initial_versions = adapter.context_version.clone()
     mother_map = torch.arange(adapter.num_envs, device=device) % num_envs
     branches.write_mass(torch.arange(adapter.num_envs, device=device), mass[mother_map])
     branches.refresh_mass()
@@ -242,6 +288,8 @@ def _collect(env, policy, num_envs, steps, pairs, probes, seed):
     adapter._payload_event_step.fill_(-1)
 
     pair_stride = max(_PAIR_STEPS, (steps - _HISTORY_STEPS - _PAIR_STEPS) // math.ceil(1.35 * pairs / num_envs))
+    if matched:
+        pair_stride = _PAIR_STEPS
     probe_stride = max(_PROBE_STEPS, (steps - _HISTORY_STEPS - _PROBE_STEPS) // max(1, math.ceil(1.35 * probes / num_envs)))
     pair_windows, probe_windows = [], []
     history_seq, state_seq, sensor_seq, action_seq, walk_seq, delay_seq = [], [], [], [], [], []
@@ -249,6 +297,8 @@ def _collect(env, policy, num_envs, steps, pairs, probes, seed):
     previously_fallen = torch.zeros_like(rows, dtype=torch.bool)
     mode_sign = torch.where((rows // 3) % 2 == 0, 1.0, -1.0)
     speed_jitter = 0.10 * torch.rand(num_envs, generator=generator, device=device) - 0.05
+    if matched:
+        speed_jitter.zero_()
 
     for step in range(steps):
         event_now = event_step == step
@@ -281,11 +331,18 @@ def _collect(env, policy, num_envs, steps, pairs, probes, seed):
             stayed = (event_step <= step) | (event_step >= step + _PAIR_STEPS)
             sources = rows[walking & stayed]
             if len(sources):
-                low, high = _fork_masses(mass[sources], (sources + step // pair_stride) % 4)
+                variant = sources + step // pair_stride
+                branch_mass = state.context[sources, CONTEXT_PAYLOAD_MASS] if matched else mass[sources]
+                low, high = (_matched_fork_masses(branch_mass, variant % 8) if matched
+                             else _fork_masses(branch_mass, variant % 4))
                 meta = _window_metadata(task, state, sources, step, mode, event_step)
                 meta["contact_transition"] = (meta["contact"] != state_seq[-2].memory[sources, CONTACT]).any(-1)
+                if matched:
+                    meta["scenario"] = scenario[sources]
+                    meta["event_step"] = event_step[sources]
+                    meta["collection_seed"] = torch.full_like(sources, seed)
                 snapshot = branches.clone(sources, (1, 2, 3), torch.stack((low, high, low)), save_snapshot=True)
-                pending_pair = (step, sources, meta, snapshot, low, high, mass[sources].clone(), [])
+                pending_pair = (step, sources, meta, snapshot, low, high, branch_mass, [], [])
         if (probes and step >= _HISTORY_STEPS and step <= steps - _PROBE_STEPS
                 and (step - _HISTORY_STEPS) % probe_stride == 0):
             stayed = (event_step <= step) | (event_step >= step + _PROBE_STEPS)
@@ -314,20 +371,32 @@ def _collect(env, policy, num_envs, steps, pairs, probes, seed):
         (_, _, _, _, info), delays = branches.step(batch_action)
         delay_seq.append(delays)
         final = info["final_state"]
+        if matched:
+            failed = (task.hard_termination(final) | (final.physical[:, 0] < 0.10)
+                      | branches.body_ground_contact())
+            first_failure = torch.where(failed[:num_envs] & ~previously_fallen, step + 1, first_failure)
+            previously_fallen |= failed[:num_envs]
         if pending_pair is not None:
-            start, sources, meta, snapshot, low, high, parent_mass, targets = pending_pair
+            start, sources, meta, snapshot, low, high, parent_mass, targets, invalid = pending_pair
             fork_rows = sources + num_envs * torch.arange(1, 4, device=device)[:, None]
             targets.append(task.observe(final.index(fork_rows.flatten()), noisy=False)[:, :30].reshape(3, -1, 30))
+            if matched:
+                invalid.append(failed[fork_rows].any(0) | failed[sources])
             if step == start + _PAIR_STEPS - 1:
                 replay = torch.stack(targets, dim=2)
                 actions = nominal + torch.stack(action_seq[start:step + 1], dim=1)[sources] * scales
                 history = _history_inputs(history_seq[start][sources], nominal, scales)
-                pair_windows.append({**meta, **snapshot, "history": history, "actions": actions,
-                                     "default_joint_pos": nominal.expand(len(sources), -1),
-                                     "mass_low": low, "mass_high": high, "parent_mass": parent_mass,
-                                     "targets_low": replay[0], "targets_high": replay[1],
-                                     "targets_repeat": replay[2],
-                                     "delay_schedule": torch.stack(delay_seq[start:step + 1], dim=1)[sources]})
+                window = {
+                    **meta, **snapshot, "history": history, "actions": actions,
+                    "default_joint_pos": nominal.expand(len(sources), -1),
+                    "mass_low": low, "mass_high": high, "parent_mass": parent_mass,
+                    "targets_low": replay[0], "targets_high": replay[1], "targets_repeat": replay[2],
+                    "delay_schedule": torch.stack(delay_seq[start:step + 1], dim=1)[sources],
+                }
+                if matched:
+                    valid = ~torch.stack(invalid).any(0)
+                    window = {name: value[valid] for name, value in window.items()}
+                pair_windows.append(window)
                 pending_pair = None
         if pending_probe is not None:
             start, sources, probe_rows, meta, _, perturbations, trajectory, body_contacts = pending_probe
@@ -371,6 +440,10 @@ def _collect(env, policy, num_envs, steps, pairs, probes, seed):
     starts, sources = walking[_HISTORY_STEPS:steps - _PAIR_STEPS + 1].nonzero(as_tuple=True)
     starts += _HISTORY_STEPS
     kept = (event_step[sources] <= starts) | (event_step[sources] >= starts + _PAIR_STEPS)
+    if matched:
+        if not torch.equal(adapter.context_version, initial_versions):
+            raise RuntimeError("The walking collection unexpectedly reset simulation worlds")
+        kept &= starts + _PAIR_STEPS < first_failure[sources]
     starts, sources = starts[kept], sources[kept]
     window = starts[:, None] + torch.arange(_PAIR_STEPS, device=device)[None]
     previous = states.index((window, sources[:, None])).map(lambda value: value.flatten(0, 1))
@@ -388,7 +461,15 @@ def _collect(env, policy, num_envs, steps, pairs, probes, seed):
         "default_joint_pos": nominal.expand(len(sources), -1),
         "encoder_bias": states.context[starts, sources, CONTEXT_ENCODER_BIAS],
     }
-    paired = _merge_windows(pair_windows, pairs, generator, name="mass pairs", device=device)
+    if matched:
+        age = starts - event_step[sources]
+        regular.update(
+            scenario=scenario[sources],
+            event_step=event_step[sources],
+            event_age=torch.where((age >= 0) & (event_step[sources] >= 0), age, -1),
+            collection_seed=torch.full_like(starts, seed),
+        )
+    paired = _merge_windows(pair_windows, pairs, generator, name="mass pairs", device=device, matched=matched)
     probe = _merge_windows(probe_windows, probes, generator, name="action probes", device=device) if probes else {}
     return {name: value.cpu() for name, value in regular.items()}, paired, probe
 
@@ -409,5 +490,40 @@ def collect_round2_data(
         torch.manual_seed(seed)
         env.reset()
         return _collect(env, policy, num_envs, steps, pairs, probes, seed)
+    finally:
+        env.close()
+
+
+@torch.no_grad()
+def collect_matched_payload_data(
+    environment_checkpoint: Path, actor_checkpoint: Path, *, device: str,
+    num_envs: int = 64, steps: int = 400, pairs: int = 3072, seed: int = 401, physics_seed: int = 40401,
+) -> tuple[dict[str, Tensor], dict[str, Tensor], dict[str, Tensor]]:
+    """在原版平地物理中以真值 Actor 采集一批独立母回合。"""
+    if num_envs < len(_MATCHED_SCENARIO_WEIGHTS) or steps < 2 * _HISTORY_STEPS + _PAIR_STEPS or pairs < 1:
+        raise ValueError("Matched collection requires at least six source worlds, 44 steps, and a positive pair count")
+    source = load_playback_source("Unitree-Go2-SuperMimic-Flat", environment_checkpoint)
+    checkpoint = torch.load(actor_checkpoint, map_location="cpu", weights_only=True)
+    if not checkpoint["config"].pop("train_with_true_mass", False):
+        raise ValueError("Matched collection requires a true-mass Actor checkpoint")
+    # 显式质量推理不使用训练开关，兼容训练开关加入前的策略装配代码。
+    actor, _ = checkpoint_actor(checkpoint)
+    if actor.history_length != _HISTORY_STEPS:
+        raise ValueError("Matched collection requires a twenty-frame Actor")
+    env, _ = _make_playback(source, num_envs=num_envs * 4, device=device, runtime_seed=physics_seed,
+                            payload_context=True)
+    try:
+        adapter = env.adapter
+        actor = actor.to(adapter.device)
+        if actor.observation_dim != env.get_observations()["history"].shape[-1]:
+            raise ValueError("Actor and environment observation layouts differ")
+
+        def policy(observations):
+            mass = adapter._state.context[:num_envs, CONTEXT_PAYLOAD_MASS]
+            return actor.forward_with_embodiment(observations["history"], mass)
+
+        torch.manual_seed(seed)
+        env.reset()
+        return _collect(env, policy, num_envs, steps, pairs, 0, seed, matched=True)
     finally:
         env.close()
