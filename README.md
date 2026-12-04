@@ -73,6 +73,7 @@ docs/        # 安装与任务用法
 ## 文档与许可
 
 - [SuperMimic 任务指南](docs/go2_supermimic.md)：配置、续训、评估与导出。
+- [Go2 滑窗与快速载荷辨识实验](docs/go2_payload_sliding_experiment.md)
 - [算法说明](agents/README.md)：算法组件、接口与来源。
 - [Go2 配置](src/config/go2/)：机器人、控制与任务参数。
 

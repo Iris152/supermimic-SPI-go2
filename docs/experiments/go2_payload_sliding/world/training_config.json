@@ -1,0 +1,41 @@
+{
+  "seed": 31,
+  "partition_seed": 4131,
+  "batch_size": 256,
+  "learning_rate": 0.0003,
+  "minimum_updates": 2500,
+  "minimum_training_seconds": 600.0,
+  "validation_interval": 1000,
+  "development_limit": 4096,
+  "model_config": {
+    "history_length": 20,
+    "hidden_dim": 128,
+    "max_mass_kg": 6.0,
+    "physical_delta_dim": 80
+  },
+  "dataset": "logs/round4/go2_payload_matched/dataset.pt",
+  "legacy": "logs/round2/go2_payload_20261125/world_model/s31/world_model_selected.pt",
+  "device": "cuda:0",
+  "variants": [
+    "paired_response",
+    "paired_absolute_rank"
+  ],
+  "git_head": "e0af7573de5e742b3611c5cc17d62cb17721f440",
+  "loss_weights": {
+    "observation": 1.0,
+    "structure": 0.5,
+    "pair": 0.1,
+    "fork_absolute": 0.5,
+    "rank": 0.05
+  },
+  "rank_margin_fraction": 0.3,
+  "rank_signal_floor": 0.0001,
+  "mass_label_tolerance_kg": 1e-05,
+  "response_scale_per_kg": 0.03,
+  "action_coordinates": "encoder",
+  "selection_key": [
+    "grid_mae_kg",
+    "negative_grid_within_half_kg_fraction",
+    "observation_rmse"
+  ]
+}

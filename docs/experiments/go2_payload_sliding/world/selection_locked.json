@@ -1,0 +1,52 @@
+{
+  "selected": {
+    "update": 7000,
+    "variant": "paired_absolute_rank",
+    "training_s": 66.628038853014,
+    "observation_rmse": 0.29859113693237305,
+    "structure_rmse": 0.748234212398529,
+    "pair_rmse": 0.19531790912151337,
+    "zero_response_rmse": 0.2515016198158264,
+    "grid_mae_kg": 0.4525059163570404,
+    "flat_fraction": 0.0,
+    "boundary_fraction": 0.36181640625,
+    "aggregate_mae_kg": 0.15714113414287567,
+    "aggregate_count": 61,
+    "grid_within_half_kg_fraction": 0.66552734375,
+    "path": "logs/round4/go2_payload_matched/world/paired_absolute_rank/update_007000.pt"
+  },
+  "candidates": {
+    "paired_response": {
+      "update": 3000,
+      "variant": "paired_response",
+      "training_s": 28.660567772007198,
+      "observation_rmse": 0.3006095588207245,
+      "structure_rmse": 0.7510103583335876,
+      "pair_rmse": 0.1934826672077179,
+      "zero_response_rmse": 0.2515016198158264,
+      "grid_mae_kg": 0.505401611328125,
+      "flat_fraction": 0.0,
+      "boundary_fraction": 0.3564453125,
+      "aggregate_mae_kg": 0.178068146109581,
+      "aggregate_count": 61,
+      "grid_within_half_kg_fraction": 0.613525390625,
+      "path": "logs/round4/go2_payload_matched/world/paired_response/update_003000.pt"
+    },
+    "paired_absolute_rank": {
+      "update": 7000,
+      "variant": "paired_absolute_rank",
+      "training_s": 66.628038853014,
+      "observation_rmse": 0.29859113693237305,
+      "structure_rmse": 0.748234212398529,
+      "pair_rmse": 0.19531790912151337,
+      "zero_response_rmse": 0.2515016198158264,
+      "grid_mae_kg": 0.4525059163570404,
+      "flat_fraction": 0.0,
+      "boundary_fraction": 0.36181640625,
+      "aggregate_mae_kg": 0.15714113414287567,
+      "aggregate_count": 61,
+      "grid_within_half_kg_fraction": 0.66552734375,
+      "path": "logs/round4/go2_payload_matched/world/paired_absolute_rank/update_007000.pt"
+    }
+  }
+}

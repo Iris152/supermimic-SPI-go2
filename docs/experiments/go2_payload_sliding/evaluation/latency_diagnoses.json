@@ -1,0 +1,382 @@
+{
+  "heldout_replay": {
+    "step_0_to_5kg": {
+      "original": {
+        "episodes": 64,
+        "pre_recognized": 64,
+        "new_after_event": 0,
+        "pre_and_success": 0,
+        "passed_by_deadline": 0,
+        "grid_hit": 51,
+        "grid_hit_publish_miss": 51,
+        "grid_held_hit": 15,
+        "local_hit": 0,
+        "local_hit_publish_miss": 0,
+        "local_held_hit": 0,
+        "median_times_s": {
+          "grid_first": 0.24,
+          "grid_hold": 0.24,
+          "local_first": null,
+          "local_hold": null,
+          "published_first": null,
+          "published_hold": null,
+          "fast_proposal_delay": null,
+          "fast_release_delay": null
+        }
+      },
+      "sliding": {
+        "episodes": 64,
+        "pre_recognized": 64,
+        "new_after_event": 16,
+        "pre_and_success": 16,
+        "passed_by_deadline": 16,
+        "grid_hit": 64,
+        "grid_hit_publish_miss": 48,
+        "grid_held_hit": 0,
+        "local_hit": 62,
+        "local_hit_publish_miss": 46,
+        "local_held_hit": 0,
+        "median_times_s": {
+          "grid_first": 0.15000000000000002,
+          "grid_hold": null,
+          "local_first": 0.24,
+          "local_hold": null,
+          "published_first": 0.3,
+          "published_hold": 0.26,
+          "fast_proposal_delay": null,
+          "fast_release_delay": null
+        }
+      },
+      "fast": {
+        "episodes": 64,
+        "pre_recognized": 64,
+        "new_after_event": 20,
+        "pre_and_success": 20,
+        "passed_by_deadline": 20,
+        "grid_hit": 64,
+        "grid_hit_publish_miss": 44,
+        "grid_held_hit": 0,
+        "local_hit": 57,
+        "local_hit_publish_miss": 37,
+        "local_held_hit": 0,
+        "fast_proposed_events": 73,
+        "fast_proposed_events_in_band": 17,
+        "fast_proposed_episodes_in_band": 17,
+        "fast_accepted_events": 66,
+        "fast_accepted_events_in_band": 15,
+        "fast_accepted_episodes_in_band": 15,
+        "median_times_s": {
+          "grid_first": 0.15000000000000002,
+          "grid_hold": null,
+          "local_first": 0.26,
+          "local_hold": null,
+          "published_first": 0.29000000000000004,
+          "published_hold": 0.31000000000000005,
+          "fast_proposal_delay": 0.08,
+          "fast_release_delay": 0.08
+        }
+      },
+      "gru": {
+        "episodes": 64,
+        "pre_recognized": 64,
+        "new_after_event": 59,
+        "pre_and_success": 59,
+        "passed_by_deadline": 59,
+        "median_times_s": {
+          "grid_first": null,
+          "grid_hold": null,
+          "local_first": null,
+          "local_hold": null,
+          "published_first": 0.34,
+          "published_hold": 0.34,
+          "fast_proposal_delay": null,
+          "fast_release_delay": null
+        }
+      }
+    },
+    "step_5_to_0kg": {
+      "original": {
+        "episodes": 64,
+        "pre_recognized": 57,
+        "new_after_event": 0,
+        "pre_and_success": 0,
+        "passed_by_deadline": 0,
+        "grid_hit": 64,
+        "grid_hit_publish_miss": 64,
+        "grid_held_hit": 47,
+        "local_hit": 0,
+        "local_hit_publish_miss": 0,
+        "local_held_hit": 0,
+        "median_times_s": {
+          "grid_first": 0.2,
+          "grid_hold": 0.32,
+          "local_first": null,
+          "local_hold": null,
+          "published_first": null,
+          "published_hold": null,
+          "fast_proposal_delay": null,
+          "fast_release_delay": null
+        }
+      },
+      "sliding": {
+        "episodes": 64,
+        "pre_recognized": 46,
+        "new_after_event": 42,
+        "pre_and_success": 31,
+        "passed_by_deadline": 42,
+        "grid_hit": 64,
+        "grid_hit_publish_miss": 22,
+        "grid_held_hit": 28,
+        "local_hit": 64,
+        "local_hit_publish_miss": 22,
+        "local_held_hit": 29,
+        "median_times_s": {
+          "grid_first": 0.14,
+          "grid_hold": 0.32,
+          "local_first": 0.24,
+          "local_hold": 0.36,
+          "published_first": 0.32,
+          "published_hold": 0.37,
+          "fast_proposal_delay": null,
+          "fast_release_delay": null
+        }
+      },
+      "fast": {
+        "episodes": 64,
+        "pre_recognized": 48,
+        "new_after_event": 40,
+        "pre_and_success": 29,
+        "passed_by_deadline": 40,
+        "grid_hit": 64,
+        "grid_hit_publish_miss": 24,
+        "grid_held_hit": 28,
+        "local_hit": 63,
+        "local_hit_publish_miss": 23,
+        "local_held_hit": 25,
+        "fast_proposed_events": 69,
+        "fast_proposed_events_in_band": 21,
+        "fast_proposed_episodes_in_band": 21,
+        "fast_accepted_events": 66,
+        "fast_accepted_events_in_band": 18,
+        "fast_accepted_episodes_in_band": 18,
+        "median_times_s": {
+          "grid_first": 0.14,
+          "grid_hold": 0.32,
+          "local_first": 0.24,
+          "local_hold": 0.36,
+          "published_first": 0.29000000000000004,
+          "published_hold": 0.33,
+          "fast_proposal_delay": 0.08,
+          "fast_release_delay": 0.08
+        }
+      },
+      "gru": {
+        "episodes": 64,
+        "pre_recognized": 64,
+        "new_after_event": 64,
+        "pre_and_success": 64,
+        "passed_by_deadline": 64,
+        "median_times_s": {
+          "grid_first": null,
+          "grid_hold": null,
+          "local_first": null,
+          "local_hold": null,
+          "published_first": 0.36,
+          "published_hold": 0.36,
+          "fast_proposal_delay": null,
+          "fast_release_delay": null
+        }
+      }
+    }
+  },
+  "heldout_closed": {
+    "step_0_to_5kg": {
+      "original": {
+        "episodes": 64,
+        "pre_recognized": 64,
+        "new_after_event": 0,
+        "pre_and_success": 0,
+        "passed_by_deadline": 0,
+        "grid_hit": 40,
+        "grid_hit_publish_miss": 40,
+        "grid_held_hit": 0,
+        "local_hit": 0,
+        "local_hit_publish_miss": 0,
+        "local_held_hit": 0,
+        "median_times_s": {
+          "grid_first": 0.28,
+          "grid_hold": null,
+          "local_first": null,
+          "local_hold": null,
+          "published_first": null,
+          "published_hold": null,
+          "fast_proposal_delay": null,
+          "fast_release_delay": null
+        }
+      },
+      "sliding": {
+        "episodes": 64,
+        "pre_recognized": 64,
+        "new_after_event": 25,
+        "pre_and_success": 25,
+        "passed_by_deadline": 25,
+        "grid_hit": 63,
+        "grid_hit_publish_miss": 39,
+        "grid_held_hit": 0,
+        "local_hit": 64,
+        "local_hit_publish_miss": 39,
+        "local_held_hit": 2,
+        "median_times_s": {
+          "grid_first": 0.1,
+          "grid_hold": null,
+          "local_first": 0.2,
+          "local_hold": 0.48,
+          "published_first": 0.22,
+          "published_hold": 0.24,
+          "fast_proposal_delay": null,
+          "fast_release_delay": null
+        }
+      },
+      "fast": {
+        "episodes": 64,
+        "pre_recognized": 64,
+        "new_after_event": 20,
+        "pre_and_success": 20,
+        "passed_by_deadline": 20,
+        "grid_hit": 63,
+        "grid_hit_publish_miss": 43,
+        "grid_held_hit": 0,
+        "local_hit": 62,
+        "local_hit_publish_miss": 42,
+        "local_held_hit": 4,
+        "fast_proposed_events": 105,
+        "fast_proposed_events_in_band": 11,
+        "fast_proposed_episodes_in_band": 11,
+        "fast_accepted_events": 88,
+        "fast_accepted_events_in_band": 9,
+        "fast_accepted_episodes_in_band": 9,
+        "median_times_s": {
+          "grid_first": 0.1,
+          "grid_hold": null,
+          "local_first": 0.28,
+          "local_hold": 0.33,
+          "published_first": 0.3,
+          "published_hold": 0.33,
+          "fast_proposal_delay": 0.08,
+          "fast_release_delay": 0.08
+        }
+      },
+      "gru": {
+        "episodes": 64,
+        "pre_recognized": 64,
+        "new_after_event": 57,
+        "pre_and_success": 57,
+        "passed_by_deadline": 57,
+        "median_times_s": {
+          "grid_first": null,
+          "grid_hold": null,
+          "local_first": null,
+          "local_hold": null,
+          "published_first": 0.36,
+          "published_hold": 0.36,
+          "fast_proposal_delay": null,
+          "fast_release_delay": null
+        }
+      }
+    },
+    "step_5_to_0kg": {
+      "original": {
+        "episodes": 64,
+        "pre_recognized": 63,
+        "new_after_event": 0,
+        "pre_and_success": 0,
+        "passed_by_deadline": 0,
+        "grid_hit": 64,
+        "grid_hit_publish_miss": 64,
+        "grid_held_hit": 61,
+        "local_hit": 0,
+        "local_hit_publish_miss": 0,
+        "local_held_hit": 0,
+        "median_times_s": {
+          "grid_first": 0.12,
+          "grid_hold": 0.12,
+          "local_first": null,
+          "local_hold": null,
+          "published_first": null,
+          "published_hold": null,
+          "fast_proposal_delay": null,
+          "fast_release_delay": null
+        }
+      },
+      "sliding": {
+        "episodes": 64,
+        "pre_recognized": 52,
+        "new_after_event": 24,
+        "pre_and_success": 21,
+        "passed_by_deadline": 24,
+        "grid_hit": 64,
+        "grid_hit_publish_miss": 40,
+        "grid_held_hit": 25,
+        "local_hit": 64,
+        "local_hit_publish_miss": 40,
+        "local_held_hit": 13,
+        "median_times_s": {
+          "grid_first": 0.08,
+          "grid_hold": 0.08,
+          "local_first": 0.2,
+          "local_hold": 0.34,
+          "published_first": 0.22,
+          "published_hold": 0.36,
+          "fast_proposal_delay": null,
+          "fast_release_delay": null
+        }
+      },
+      "fast": {
+        "episodes": 64,
+        "pre_recognized": 44,
+        "new_after_event": 21,
+        "pre_and_success": 17,
+        "passed_by_deadline": 21,
+        "grid_hit": 64,
+        "grid_hit_publish_miss": 43,
+        "grid_held_hit": 24,
+        "local_hit": 63,
+        "local_hit_publish_miss": 42,
+        "local_held_hit": 8,
+        "fast_proposed_events": 99,
+        "fast_proposed_events_in_band": 40,
+        "fast_proposed_episodes_in_band": 38,
+        "fast_accepted_events": 91,
+        "fast_accepted_events_in_band": 34,
+        "fast_accepted_episodes_in_band": 34,
+        "median_times_s": {
+          "grid_first": 0.08,
+          "grid_hold": 0.08,
+          "local_first": 0.2,
+          "local_hold": 0.4,
+          "published_first": 0.22,
+          "published_hold": 0.36,
+          "fast_proposal_delay": 0.06,
+          "fast_release_delay": 0.08
+        }
+      },
+      "gru": {
+        "episodes": 64,
+        "pre_recognized": 64,
+        "new_after_event": 64,
+        "pre_and_success": 64,
+        "passed_by_deadline": 64,
+        "median_times_s": {
+          "grid_first": null,
+          "grid_hold": null,
+          "local_first": null,
+          "local_hold": null,
+          "published_first": 0.4,
+          "published_hold": 0.4,
+          "fast_proposal_delay": null,
+          "fast_release_delay": null
+        }
+      }
+    }
+  }
+}

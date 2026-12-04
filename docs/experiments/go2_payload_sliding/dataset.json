@@ -1,0 +1,166 @@
+{
+  "environment_checkpoint": "logs/supermimic/go2_supermimic/2026-11-16_18-36-23_440223_local-4080-flat-20000/model_20000.pt",
+  "actor_checkpoint": "logs/round3/truth_actor_continued/model_2500.pt",
+  "device": "cpu",
+  "num_envs_per_batch": 64,
+  "attempted_groups": 256,
+  "steps": 400,
+  "control_dt_seconds": 0.02,
+  "pairs_per_batch": 3072,
+  "history_steps": 20,
+  "window_steps": 4,
+  "action_coordinate": "encoder",
+  "scenario_ids": {
+    "0": "constant_0kg",
+    "1": "constant_5kg",
+    "2": "step_0_to_5kg",
+    "3": "step_5_to_0kg",
+    "4": "constant_sampled_mass"
+  },
+  "batches": [
+    {
+      "seed": 401,
+      "physics_seed": 40401,
+      "regular": 24032,
+      "pairs": 3072,
+      "groups": 64,
+      "elapsed_seconds": 70.2324519350077
+    },
+    {
+      "seed": 402,
+      "physics_seed": 40402,
+      "regular": 24032,
+      "pairs": 3072,
+      "groups": 64,
+      "elapsed_seconds": 69.60953399099526
+    },
+    {
+      "seed": 403,
+      "physics_seed": 40403,
+      "regular": 24032,
+      "pairs": 3072,
+      "groups": 64,
+      "elapsed_seconds": 70.05394689600507
+    },
+    {
+      "seed": 404,
+      "physics_seed": 40404,
+      "regular": 24032,
+      "pairs": 3072,
+      "groups": 64,
+      "elapsed_seconds": 69.72731981500692
+    }
+  ],
+  "regular": {
+    "windows": 96128,
+    "groups": 256,
+    "physical_targets_shape": [
+      96128,
+      4,
+      80
+    ],
+    "coverage": {
+      "constant_0kg": {
+        "groups": 44,
+        "windows": 16588,
+        "exact_0_5_mps_windows": 16588,
+        "post_event_windows": 0,
+        "first_0_5_seconds_windows": 0,
+        "first_1_second_windows": 0
+      },
+      "constant_5kg": {
+        "groups": 44,
+        "windows": 16588,
+        "exact_0_5_mps_windows": 16588,
+        "post_event_windows": 0,
+        "first_0_5_seconds_windows": 0,
+        "first_1_second_windows": 0
+      },
+      "step_0_to_5kg": {
+        "groups": 44,
+        "windows": 16456,
+        "exact_0_5_mps_windows": 16456,
+        "post_event_windows": 10419,
+        "first_0_5_seconds_windows": 1100,
+        "first_1_second_windows": 2200
+      },
+      "step_5_to_0kg": {
+        "groups": 84,
+        "windows": 31416,
+        "exact_0_5_mps_windows": 31416,
+        "post_event_windows": 19956,
+        "first_0_5_seconds_windows": 2100,
+        "first_1_second_windows": 4200
+      },
+      "constant_sampled_mass": {
+        "groups": 40,
+        "windows": 15080,
+        "exact_0_5_mps_windows": 3798,
+        "post_event_windows": 0,
+        "first_0_5_seconds_windows": 0,
+        "first_1_second_windows": 0
+      }
+    }
+  },
+  "pairs": {
+    "windows": 12288,
+    "groups": 256,
+    "coverage": {
+      "constant_0kg": {
+        "groups": 44,
+        "windows": 1980,
+        "exact_0_5_mps_windows": 1980,
+        "post_event_windows": 0,
+        "first_0_5_seconds_windows": 0,
+        "first_1_second_windows": 0
+      },
+      "constant_5kg": {
+        "groups": 44,
+        "windows": 2002,
+        "exact_0_5_mps_windows": 2002,
+        "post_event_windows": 0,
+        "first_0_5_seconds_windows": 0,
+        "first_1_second_windows": 0
+      },
+      "step_0_to_5kg": {
+        "groups": 44,
+        "windows": 2154,
+        "exact_0_5_mps_windows": 2154,
+        "post_event_windows": 1423,
+        "first_0_5_seconds_windows": 203,
+        "first_1_second_windows": 403
+      },
+      "step_5_to_0kg": {
+        "groups": 84,
+        "windows": 4337,
+        "exact_0_5_mps_windows": 4337,
+        "post_event_windows": 2891,
+        "first_0_5_seconds_windows": 489,
+        "first_1_second_windows": 970
+      },
+      "constant_sampled_mass": {
+        "groups": 40,
+        "windows": 1815,
+        "exact_0_5_mps_windows": 454,
+        "post_event_windows": 0,
+        "first_0_5_seconds_windows": 0,
+        "first_1_second_windows": 0
+      }
+    },
+    "mother_history_actions_match": true,
+    "snapshot_max_abs": 0.0,
+    "duplicate_max_abs": 0.0,
+    "duplicate_rmse": 0.0,
+    "duplicate_p95_window_rmse": 0.0,
+    "between_mass_rmse": 0.19541360437870026,
+    "pairs_with_signal_exceeding_10x_duplicate_rmse": 12288,
+    "mother_mass_replay_count": 8508,
+    "mother_mass_replay_max_abs": 0.0,
+    "mother_mass_replay_rmse": 0.0,
+    "wide_0_to_5_pairs": 3069,
+    "local_pairs": 9219,
+    "minimum_mass_kg": 0.0,
+    "maximum_mass_kg": 6.0
+  },
+  "elapsed_seconds": 73.82931428399752
+}

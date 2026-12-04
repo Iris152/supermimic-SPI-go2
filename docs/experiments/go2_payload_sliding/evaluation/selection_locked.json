@@ -1,0 +1,253 @@
+{
+  "locked_at": "2026-12-03T08:05:49.430886+00:00",
+  "score_version": "disturbance-onset-v1",
+  "git_head": "976880b72215c14467070125c17f0be102042a50",
+  "checkpoints": {
+    "world": "logs/round4/go2_payload_matched/world/world_model_selected.pt",
+    "gru": "logs/supermimic/go2_supermimic/2026-11-20_00-44-13_501786_payload-posture-v2-s0-20k/model_15000.pt",
+    "actor": "logs/supermimic/go2_supermimic/2026-12-02_15-31-37_088003_round3-truth-mass-s0-5k/model_2500.pt",
+    "original": "logs/supermimic/go2_supermimic/2026-11-16_18-36-23_440223_local-4080-flat-20000/model_20000.pt"
+  },
+  "dev_source": "logs/round3/truth_trajectory/raw",
+  "development_seeds": [
+    170,
+    171,
+    172,
+    173
+  ],
+  "heldout_seeds": [
+    210,
+    211,
+    212,
+    213
+  ],
+  "episodes_per_seed": 16,
+  "rule": "Prefer <=10pp alarm regression versus sliding on each constant case, then minimize excess, maximize worst-direction success, maximize total success, minimize mean steady MAE.",
+  "candidates": {
+    "fast_default": {
+      "alarm_regression": [
+        0.078125,
+        0.234375,
+        0.03125
+      ],
+      "excess": 0.134375,
+      "load": 0.40625,
+      "verified_unload": 0.703125,
+      "steady_mae_kg": 0.3720230757180364,
+      "config": {
+        "minimum_information": 0.01,
+        "minimum_new_information": 0.0025,
+        "minimum_explained_fraction": 0.015,
+        "prior_strength": 0.1,
+        "variance_floor": 0.25,
+        "local_step_kg": 1.0,
+        "local_large_kg": 0.75,
+        "local_required_new_frames": 1,
+        "local_new_frame_min_gain": 0.015,
+        "local_aggregate_min_gain": 0.015,
+        "local_max_age_steps": 8,
+        "local_maximum_mse": null,
+        "fast_proposal_min_gain": 0.05,
+        "fast_new_frame_min_gain": 0.015,
+        "fast_aggregate_min_gain": 0.03,
+        "fast_required_new_frames": 3,
+        "fast_max_age_steps": 12,
+        "fast_maximum_mse": 4.0,
+        "fast_min_mass_delta_kg": 1.25
+      }
+    },
+    "fast_two": {
+      "alarm_regression": [
+        0.078125,
+        0.234375,
+        0.015625
+      ],
+      "excess": 0.134375,
+      "load": 0.46875,
+      "verified_unload": 0.65625,
+      "steady_mae_kg": 0.38361404609905997,
+      "config": {
+        "minimum_information": 0.01,
+        "minimum_new_information": 0.0025,
+        "minimum_explained_fraction": 0.015,
+        "prior_strength": 0.1,
+        "variance_floor": 0.25,
+        "local_step_kg": 1.0,
+        "local_large_kg": 0.75,
+        "local_required_new_frames": 1,
+        "local_new_frame_min_gain": 0.015,
+        "local_aggregate_min_gain": 0.015,
+        "local_max_age_steps": 8,
+        "local_maximum_mse": null,
+        "fast_proposal_min_gain": 0.05,
+        "fast_new_frame_min_gain": 0.015,
+        "fast_aggregate_min_gain": 0.03,
+        "fast_required_new_frames": 2,
+        "fast_max_age_steps": 12,
+        "fast_maximum_mse": 4.0,
+        "fast_min_mass_delta_kg": 1.25
+      }
+    },
+    "fast_four": {
+      "alarm_regression": [
+        0.125,
+        0.265625,
+        0.015625
+      ],
+      "excess": 0.190625,
+      "load": 0.46875,
+      "verified_unload": 0.640625,
+      "steady_mae_kg": 0.37328205852911894,
+      "config": {
+        "minimum_information": 0.01,
+        "minimum_new_information": 0.0025,
+        "minimum_explained_fraction": 0.015,
+        "prior_strength": 0.1,
+        "variance_floor": 0.25,
+        "local_step_kg": 1.0,
+        "local_large_kg": 0.75,
+        "local_required_new_frames": 1,
+        "local_new_frame_min_gain": 0.015,
+        "local_aggregate_min_gain": 0.015,
+        "local_max_age_steps": 8,
+        "local_maximum_mse": null,
+        "fast_proposal_min_gain": 0.05,
+        "fast_new_frame_min_gain": 0.015,
+        "fast_aggregate_min_gain": 0.03,
+        "fast_required_new_frames": 4,
+        "fast_max_age_steps": 12,
+        "fast_maximum_mse": 4.0,
+        "fast_min_mass_delta_kg": 1.25
+      }
+    },
+    "fast_conservative": {
+      "alarm_regression": [
+        0.0625,
+        0.203125,
+        -0.015625
+      ],
+      "excess": 0.103125,
+      "load": 0.328125,
+      "verified_unload": 0.5,
+      "steady_mae_kg": 0.3706349683297035,
+      "config": {
+        "minimum_information": 0.01,
+        "minimum_new_information": 0.0025,
+        "minimum_explained_fraction": 0.015,
+        "prior_strength": 0.1,
+        "variance_floor": 0.25,
+        "local_step_kg": 1.0,
+        "local_large_kg": 0.75,
+        "local_required_new_frames": 1,
+        "local_new_frame_min_gain": 0.015,
+        "local_aggregate_min_gain": 0.015,
+        "local_max_age_steps": 8,
+        "local_maximum_mse": null,
+        "fast_proposal_min_gain": 0.15,
+        "fast_new_frame_min_gain": 0.04,
+        "fast_aggregate_min_gain": 0.1,
+        "fast_required_new_frames": 4,
+        "fast_max_age_steps": 12,
+        "fast_maximum_mse": 4.0,
+        "fast_min_mass_delta_kg": 1.25
+      }
+    },
+    "fast_short": {
+      "alarm_regression": [
+        0.09375,
+        0.21875,
+        -0.015625
+      ],
+      "excess": 0.11875,
+      "load": 0.40625,
+      "verified_unload": 0.65625,
+      "steady_mae_kg": 0.3832979813301236,
+      "config": {
+        "minimum_information": 0.01,
+        "minimum_new_information": 0.0025,
+        "minimum_explained_fraction": 0.015,
+        "prior_strength": 0.1,
+        "variance_floor": 0.25,
+        "local_step_kg": 1.0,
+        "local_large_kg": 0.75,
+        "local_required_new_frames": 1,
+        "local_new_frame_min_gain": 0.015,
+        "local_aggregate_min_gain": 0.015,
+        "local_max_age_steps": 8,
+        "local_maximum_mse": null,
+        "fast_proposal_min_gain": 0.025,
+        "fast_new_frame_min_gain": 0.005,
+        "fast_aggregate_min_gain": 0.015,
+        "fast_required_new_frames": 2,
+        "fast_max_age_steps": 6,
+        "fast_maximum_mse": 4.0,
+        "fast_min_mass_delta_kg": 1.25
+      }
+    },
+    "fast_stable": {
+      "alarm_regression": [
+        0.1875,
+        0.234375,
+        0.03125
+      ],
+      "excess": 0.221875,
+      "load": 0.40625,
+      "verified_unload": 0.640625,
+      "steady_mae_kg": 0.38164571931279756,
+      "config": {
+        "minimum_information": 0.01,
+        "minimum_new_information": 0.0025,
+        "minimum_explained_fraction": 0.015,
+        "prior_strength": 0.1,
+        "variance_floor": 0.25,
+        "local_step_kg": 1.0,
+        "local_large_kg": 0.75,
+        "local_required_new_frames": 1,
+        "local_new_frame_min_gain": 0.015,
+        "local_aggregate_min_gain": 0.015,
+        "local_max_age_steps": 8,
+        "local_maximum_mse": null,
+        "fast_proposal_min_gain": 0.08,
+        "fast_new_frame_min_gain": 0.03,
+        "fast_aggregate_min_gain": 0.06,
+        "fast_required_new_frames": 5,
+        "fast_max_age_steps": 12,
+        "fast_maximum_mse": 4.0,
+        "fast_min_mass_delta_kg": 1.25
+      }
+    }
+  },
+  "selected": {
+    "name": "fast_conservative",
+    "alarm_regression": [
+      0.0625,
+      0.203125,
+      -0.015625
+    ],
+    "excess": 0.103125,
+    "load": 0.328125,
+    "verified_unload": 0.5,
+    "steady_mae_kg": 0.3706349683297035,
+    "config": {
+      "minimum_information": 0.01,
+      "minimum_new_information": 0.0025,
+      "minimum_explained_fraction": 0.015,
+      "prior_strength": 0.1,
+      "variance_floor": 0.25,
+      "local_step_kg": 1.0,
+      "local_large_kg": 0.75,
+      "local_required_new_frames": 1,
+      "local_new_frame_min_gain": 0.015,
+      "local_aggregate_min_gain": 0.015,
+      "local_max_age_steps": 8,
+      "local_maximum_mse": null,
+      "fast_proposal_min_gain": 0.15,
+      "fast_new_frame_min_gain": 0.04,
+      "fast_aggregate_min_gain": 0.1,
+      "fast_required_new_frames": 4,
+      "fast_max_age_steps": 12,
+      "fast_maximum_mse": 4.0,
+      "fast_min_mass_delta_kg": 1.25
+    }
+  }
+}
