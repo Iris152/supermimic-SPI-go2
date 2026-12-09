@@ -1,0 +1,56 @@
+{
+  "host": "XN-4090-GPU2",
+  "run": "/data/hupeiyan/quadruped_lab/logs/supermimic/go2_supermimic/2026-12-09_00-28-07_149407",
+  "model": "/data/hupeiyan/quadruped_lab/logs/supermimic/go2_supermimic/2026-12-09_00-28-07_149407/model_10000.pt",
+  "iteration": 10000,
+  "files": [
+    {
+      "path": "/data/hupeiyan/quadruped_lab/logs/supermimic/go2_supermimic/2026-12-09_00-28-07_149407/events.out.tfevents.1796747294.XN-4090-GPU2.1634264.0",
+      "relative_path": "events.out.tfevents.1796747294.XN-4090-GPU2.1634264.0",
+      "bytes": 12687628,
+      "mtime_ns": 1796748867724410871
+    },
+    {
+      "path": "/data/hupeiyan/quadruped_lab/logs/supermimic/go2_supermimic/2026-12-09_00-28-07_149407/model_10000.pt",
+      "relative_path": "model_10000.pt",
+      "bytes": 33476184,
+      "mtime_ns": 1796748867780408860
+    },
+    {
+      "path": "/data/hupeiyan/quadruped_lab/logs/supermimic/go2_supermimic/2026-12-09_00-28-07_149407/params/agent.yaml",
+      "relative_path": "params/agent.yaml",
+      "bytes": 1927,
+      "mtime_ns": 1796747294052214209
+    },
+    {
+      "path": "/data/hupeiyan/quadruped_lab/logs/supermimic/go2_supermimic/2026-12-09_00-28-07_149407/params/env.yaml",
+      "relative_path": "params/env.yaml",
+      "bytes": 4481,
+      "mtime_ns": 1796747294048214388
+    },
+    {
+      "path": "/data/hupeiyan/quadruped_lab/logs/supermimic/go2_supermimic/2026-12-09_00-28-07_149407/params/git.diff",
+      "relative_path": "params/git.diff",
+      "bytes": 22912,
+      "mtime_ns": 1796747294040214746
+    },
+    {
+      "path": "/data/hupeiyan/quadruped_lab/logs/supermimic/go2_supermimic/2026-12-09_00-28-07_149407/params/run.yaml",
+      "relative_path": "params/run.yaml",
+      "bytes": 1634,
+      "mtime_ns": 1796747294052214209
+    },
+    {
+      "path": "/data/hupeiyan/quadruped_lab/logs/supermimic/go2_supermimic/2026-12-09_00-28-07_149407/task_config.json",
+      "relative_path": "task_config.json",
+      "bytes": 9137,
+      "mtime_ns": 1796747294028215284
+    },
+    {
+      "path": "/data/hupeiyan/quadruped_lab/logs/supermimic/go2_supermimic/2026-12-09_00-28-07_149407/timing_summary.json",
+      "relative_path": "timing_summary.json",
+      "bytes": 4305,
+      "mtime_ns": 1796748867784408716
+    }
+  ]
+}

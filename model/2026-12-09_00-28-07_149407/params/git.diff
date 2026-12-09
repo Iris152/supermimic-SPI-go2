@@ -1,0 +1,243 @@
+diff --git a/agents/supermimic/runner.py b/agents/supermimic/runner.py
+index 7986ed8..2f38447 100644
+--- a/agents/supermimic/runner.py
++++ b/agents/supermimic/runner.py
+@@ -586,7 +586,8 @@ class SuperMimicRunner:
+             if continue_run and same[name]:
+                 setattr(self.learner, name + "_updates", saved_learner[name + "_updates"])
+         if not same["model"]:
+-            self.learner.policy_start = max(self.learner.policy_start, self.config.wm_rewarmup_iterations)
++            self.learner.policy_start = max(self.learner.policy_start,
++                                            counters["iteration"] + self.config.wm_rewarmup_iterations)
+             self.learner.actor_frozen_until = self.learner.policy_start + self.config.critic_warmup_iterations
+             print(f"World model re-initialised (shape changed); policy updates from iteration "
+                   f"{self.learner.policy_start}", flush=True)
+diff --git a/src/config/go2/go2_reference_supermimic_config.py b/src/config/go2/go2_reference_supermimic_config.py
+index 8d1ef18..eec9fc5 100644
+--- a/src/config/go2/go2_reference_supermimic_config.py
++++ b/src/config/go2/go2_reference_supermimic_config.py
+@@ -214,7 +214,7 @@ class Go2ReferenceCfg(BaseConfig):
+         scan_resolution_m = 0.12
+ 
+     class domain_randomization:
+-        """按指定Go2参考的MjLab基类随机化，不加入外力push。"""
++        """创建环境时固定分配物理参数，沿用指定参考的动力学随机化范围。"""
+ 
+         enabled = True
+         friction_range = (0.3, 1.5)
+@@ -222,6 +222,11 @@ class Go2ReferenceCfg(BaseConfig):
+         roll_friction_range = (1e-5, 5e-3)
+         encoder_bias_range = (-0.015, 0.015)
+         com_range = {"x": (-0.025, 0.025), "y": (-0.025, 0.025), "z": (-0.03, 0.03)}
++        base_mass_range = (-1.5, 1.5)
++        limb_mass_scale_range = (0.8, 1.2)
++        pd_gain_range = (0.9, 1.1)
++        joint_friction_range = (0.0, 0.2)
++        joint_armature_range = (0.0, 0.01)
+ 
+     class commands:
+         """HIM采样及heading反馈；新奖励评价body平移与world yaw。"""
+diff --git a/src/tasks/locomotion/go2_supermimic/NOTICE.md b/src/tasks/locomotion/go2_supermimic/NOTICE.md
+index b777b90..f949f62 100644
+--- a/src/tasks/locomotion/go2_supermimic/NOTICE.md
++++ b/src/tasks/locomotion/go2_supermimic/NOTICE.md
+@@ -7,7 +7,8 @@
+ | 来源 | 固定版本与实际位置 | 采用内容与差异 |
+ | --- | --- | --- |
+ | SuperMimic 英文论文 | [本地 v1](../../../../paper/SuperMimic_2610.28480v1.pdf)，§3、公式1～3、表A.6 | 世界模型/BPTT方法及速度任务奖励的初始依据；当前按用户要求改为body平移、偏航分母0.25并移除新训练侧倾。无动作模仿先验，不能宣称复现论文速度实验成绩 |
+-| 指定 Go2 实现 | [Zhengtianjin/go2-supermimic](https://github.com/Zhengtianjin/go2-supermimic/tree/d9eee9b3f248e5300e636c433255db2c1c3e086a)，`supermimic/{train,world_model,buffer,imagine}.py`、`env/{env_cfg,terrains}.py`、`target/terrain.py`、`robot/go2.py` | 参考状态/位姿增量、训练算法与预算、倾角终止、地形／课程／随机化；原追逐/闪避改为盲速度任务，actor改MoE。当前模型输入239含编码器偏置及52维瞬时辅助量，输出125；动作比例保留用户当前按关节类型的显式设置。算法来源及差异见 [算法说明](../../../../agents/supermimic/NOTICE.md) |
++| 指定 Go2 实现 | [Zhengtianjin/go2-supermimic](https://github.com/Zhengtianjin/go2-supermimic/tree/d9eee9b3f248e5300e636c433255db2c1c3e086a)，`supermimic/{train,world_model,buffer,imagine}.py`、`env/{env_cfg,terrains}.py`、`target/terrain.py`、`robot/go2.py` | 参考状态/位姿增量、训练算法与预算、倾角终止、地形／课程／随机化；原追逐/闪避改为盲速度任务，actor改MoE。当前模型输入300，含编码器偏置、61维动力学条件及52维瞬时辅助量，输出125；动作比例保留用户当前按关节类型的显式设置。算法来源及差异见 [算法说明](../../../../agents/supermimic/NOTICE.md) |
++| 启动固定的动力学随机化 | [kkmjj0721/quadruped_supermimic@36e3a6e](https://github.com/kkmjj0721/quadruped_supermimic/tree/36e3a6e30464fbb9808b68ddbe53b0b5e241e5a5)，`src/config/go2/go2_parkour_config.py:74-83`、`go_supermimic_env_cfg.py:117-138`、`mdp/reference_task.py:107-147`；本机 MjLab1.6 `envs/mdp/dr/{body,actuator,joint}.py` | 按用户要求将该分支的质量、惯量、PD、关节摩擦及armature随机化用于Flat/Rough，沿用范围及原生事件；逐环境startup采样后跨reset固定，不加入push。机身质量均匀加减1.5kg且惯量不随之缩放；四肢质量与惯量同比乘对数均匀[0.8,1.2]；Kp/Kd各自均匀乘[0.9,1.1]；关节摩擦均匀增加[0,0.2]；armature均匀增加[0,0.01]。新增61维归一化实际参数条件只进入世界模型，actor47／critic262不变，任务上下文26→87、语义版本v8；训练收益尚未验证 |
+ | 参考 Go2 资产 | 指定Go2仓库与其 Menagerie 来源 | 模型、关节顺序和碰撞适配本项目；原始许可和归属见 [资产说明](../../../../src/assets/robots/go2/REFERENCE_NOTICE.md) |
+ | Go2内置位置执行器 | `/home/sunteng/projects/legged_wbc_mjlab@4eb8fcf71124b20ed4a1154b6c724ba962a424f8`，`src/assets/robots/go2/go2_constants.py`、`src/config/go2/go2_config.py` | 按用户要求替换为 `BuiltinPositionActuatorCfg`，同步 PD 增益、力矩上限、armature 与延迟参数；仍使用本项目的参考 MJCF 与碰撞配置 |
+ | 地形难度升降 | 同提交 `go2_him/go2_him_env_cfg.py:497`、转导的 `ri_4438_him/mdp/curriculums.py:terrain_levels_vel`、`mdp/velocity_command.py:HeadingHoldVelocityCommand`及MjLab1.6 `TerrainEntity.update_env_origins` | 仅迁入按行走表现升降、命令距离积分及最高级随机回落；保留当前Ri-5036地形布局和零级起点，不迁入速度课程。真实adapter在命令推进前结算，沿用本项目forward后终态位置读取；不宣称与来源完整物理轨迹数值相同 |
+@@ -18,7 +19,7 @@
+ | 站立／足端滑移／关节加速度 | 同一仓库 `go2_him/go2_him_env_cfg.py`、`ri_4438_him/mdp/rewards.py:stand_still`；来源MjLab1.6 `tasks/velocity/mdp/rewards.py:feet_slip`、`envs/mdp/rewards.py:joint_acc_l2` | 当前权重-2.0／-.1／-2.5e-7，其中站立权重按用户要求覆盖来源-.5；站立／滑移命令阈值均.1。真实端使用默认角平方偏差、世界瞬时足速与found、qacc；想象端使用扩展连续量与sigmoid接触概率，接触logit归一化固定0／1。当前adapter最后forward后的读取与原生manager前的计算时序不同，不宣称轨迹数值等价；新增头与概率监督属于本项目适配，非论文原有结构 |
+ | 站立关节速度 | 来源安装的MjLab1.6 `envs/mdp/rewards.py:joint_vel_l2`；本项目 `mdp/reference_rewards.py:stand_still_joint_vel_l2` | 复用关节速度平方和公式，新增与站立角度项相同的起点命令门控；−0.1是本项目待训练验证的初值，不是来源推荐权重。真实／想象复用原有关节速度状态，不增加模型维度 |
+ | 绊脚／关节力矩 | `/home/sunteng/projects/legged_wbc_mjlab@4eb8fcf71124b20ed4a1154b6c724ba962a424f8`，`go2_him/go2_him_env_cfg.py:407,481`、转导的 `ri_4438_him/mdp/rewards.py:488` 及来源MjLab1.6 `envs/mdp/rewards.py:32` | 按用户指定权重−.1／−2e−5与比值5：任一脚世界净接触力xy模长严格大于5倍竖直力绝对值；实际actuator_force平方和。真实端采集力，想象端预测下一绝对力并共用公式；硬绊脚无直接局部梯度，不擅自软化。新增24个连续辅助量属于本项目模型适配，预测质量与控制效果未验证；历史97／234协议仅保留在冻结归档中 |
+-| 腿部碰撞 | 同一提交 `go2_him/go2_him_env_cfg.py:465`、`config/env_cfgs.py:97` 与来源MjLab1.6 `tasks/velocity/mdp/terminations.py:illegal_contact` | 权重−1、力阈值1 N、逐环境any硬判定。传感器沿用none／单槽／单帧历史，匹配本项目小腿几何体时允许collision后的数字；仅腿部对地，不含足端和自碰。真实端将历史力模最大值压为一个N单位辅助量，想象端连续预测该量并共用严格大于阈值的公式，无直接局部梯度，不替换成概率奖励；当前v7物理125／critic262，历史v4／v5／v6协议和奖励仅保留在冻结归档中，预测与控制效果待验证 |
++| 腿部碰撞 | 同一提交 `go2_him/go2_him_env_cfg.py:465`、`config/env_cfgs.py:97` 与来源MjLab1.6 `tasks/velocity/mdp/terminations.py:illegal_contact` | 权重−1、力阈值1 N、逐环境any硬判定。传感器沿用none／单槽／单帧历史，匹配本项目小腿几何体时允许collision后的数字；仅腿部对地，不含足端和自碰。真实端将历史力模最大值压为一个N单位辅助量，想象端连续预测该量并共用严格大于阈值的公式，无直接局部梯度，不替换成概率奖励；当前v8物理125／critic262，历史v4／v5／v6协议和奖励仅保留在冻结归档中，预测与控制效果待验证 |
+ | 机体系倾转角速度 | 同一HIM提交 `ri_4438_him/mdp/rewards.py:88` 的 `body_angular_velocity_penalty` | 按用户后续要求，新默认 `body_ang_vel` 直接计算body角速度xy平方和，权重−.05不变；历史独立paper实验保留原定义；物理／actor／critic宽度不变 |
+ | 机体系平移／角动量／髋关节／落地 | `legged_wbc_mjlab@4eb8fcf71124b20ed4a1154b6c724ba962a424f8`，`ri_4438_him/mdp/rewards.py:26,79,413`、MjLab1.6 `tasks/velocity/mdp/rewards.py:356`与`ContactSensor.compute_first_contact` | 平移按body-xy，偏航仅按用户要求将分母改0.25、仍world-z；新增三项权重沿用来源−.025／−.5／−.002。角动量取既有root_angmom并旋转到heading，norm²严格不变；髋项保留侧移／偏航门控。真实落地保留硬时间窗口；想象按用户确认用条件时长及接触概率加权，是代理而非严格无偏期望。新增3维连续头后物理125／critic262；当前速度监督主线使用独立新格式；旧实验保留在冻结归档中，效果未训练验证 |
+ | MjLab / MuJoCo | 本机 MjLab1.6.0、MuJoCo3.11.0、MuJoCo-Warp3.11.0；参考本地环境MuJoCo3.17.0、MuJoCo-Warp3.13.0 | 参数与算法按参考；来源依赖未固定MuJoCo/Warp版本，不能声称两环境轨迹数值一致。当前Warp无来源的迭代告警位，省略对应纯日志startup事件，不增加兼容回退。终端摘要保留当前格式 |
+diff --git a/src/tasks/locomotion/go2_supermimic/go_supermimic_env_cfg.py b/src/tasks/locomotion/go2_supermimic/go_supermimic_env_cfg.py
+index 0ec0dcf..2f32e83 100644
+--- a/src/tasks/locomotion/go2_supermimic/go_supermimic_env_cfg.py
++++ b/src/tasks/locomotion/go2_supermimic/go_supermimic_env_cfg.py
+@@ -5,6 +5,7 @@
+ """
+ 
+ from copy import deepcopy
++from math import log
+ 
+ from mjlab.envs import ManagerBasedRlEnvCfg
+ from mjlab.envs import mdp as envs_mdp
+@@ -105,6 +106,26 @@ def make_go2_supermimic_env_cfg(
+                 "asset_cfg": SceneEntityCfg("robot", body_names=("base",)), "operation": "add",
+                 "ranges": {axis: tuple(domain.com_range[name]) for axis, name in enumerate(("x", "y", "z"))},
+             }),
++            "base_mass": EventTermCfg(func=envs_mdp.dr.body_mass, mode="startup", params={
++                "asset_cfg": SceneEntityCfg("robot", body_names=("base",)), "operation": "add",
++                "ranges": tuple(domain.base_mass_range),
++            }),
++            "limb_mass": EventTermCfg(func=envs_mdp.dr.pseudo_inertia, mode="startup", params={
++                "asset_cfg": SceneEntityCfg("robot", body_names=(".*_hip", ".*_thigh", ".*_calf")),
++                "alpha_range": tuple(0.5 * log(value) for value in domain.limb_mass_scale_range),
++            }),
++            "pd_gains": EventTermCfg(func=envs_mdp.dr.pd_gains, mode="startup", params={
++                "asset_cfg": SceneEntityCfg("robot", actuator_names=(".*",)), "operation": "scale",
++                "kp_range": tuple(domain.pd_gain_range), "kd_range": tuple(domain.pd_gain_range),
++            }),
++            "joint_friction": EventTermCfg(func=envs_mdp.dr.joint_friction, mode="startup", params={
++                "asset_cfg": SceneEntityCfg("robot", joint_names=(".*",)), "operation": "add",
++                "ranges": tuple(domain.joint_friction_range),
++            }),
++            "joint_armature": EventTermCfg(func=envs_mdp.dr.joint_armature, mode="startup", params={
++                "asset_cfg": SceneEntityCfg("robot", joint_names=(".*",)), "operation": "add",
++                "ranges": tuple(domain.joint_armature_range),
++            }),
+         })
+ 
+     # ---------- 终止与任务逻辑边界 ----------
+diff --git a/src/tasks/locomotion/go2_supermimic/mdp/reference_task.py b/src/tasks/locomotion/go2_supermimic/mdp/reference_task.py
+index 443c44e..d66da21 100644
+--- a/src/tasks/locomotion/go2_supermimic/mdp/reference_task.py
++++ b/src/tasks/locomotion/go2_supermimic/mdp/reference_task.py
+@@ -23,7 +23,7 @@ from .reference_state import (
+     ROBOT_STATE, VELOCITY_HEADING, body_planar_velocity, body_vertical_velocity, tracking_velocity, yaw_rotate_inverse,
+ )
+ from .state_spec import (
+-    COMMAND_TIMER, CONTEXT_ENCODER_BIAS,
++    COMMAND_TIMER, CONTEXT_DIM, CONTEXT_DYNAMICS, CONTEXT_ENCODER_BIAS,
+     FOOT_NAMES, PREVIOUS_ACTION, PREVIOUS_PREVIOUS_ACTION, ELAPSED_TIME, AIR_TIME, CONTACT, CONTACT_TIME, COMMAND_OVERRIDE,
+     HEADING_TARGET, STANDING, FORWARD, MEMORY_DIM, JOINT_NAMES,
+ )
+@@ -32,7 +32,6 @@ from .state_spec import (
+ class Go2ReferenceTaskModel:
+     """独立实现参考Go2的状态、命令、观测、奖励与回放事件接口。"""
+ 
+-    model_input_dim = 239
+     observation_term_dims = (3, 3, 12, 12, 12, 3)
+ 
+     def __init__(self, cfg, default_joint_pos: Tensor, joint_limits: Tensor, surface, device="cpu"):
+@@ -47,7 +46,7 @@ class Go2ReferenceTaskModel:
+         self.physical_dim = PHYSICAL_DIM
+         self.auxiliary = slice(AUXILIARY.start, self.physical_dim)
+         self.root_quat = slice(self.physical_dim, self.physical_dim + 4)
+-        self.model_input_dim = self.physical_dim + 114
++        self.model_input_dim = self.physical_dim + 114 + CONTEXT_DYNAMICS.stop - CONTEXT_DYNAMICS.start
+         self.dynamics = ResidualDynamics(self.dt, cfg.control.decimation)
+         self.kinematics = Go2Kinematics(device=self.device)
+         self.observation_term_dims = type(self).observation_term_dims + ((2,) if cfg.experiment.actor_phase else ())
+@@ -66,8 +65,8 @@ class Go2ReferenceTaskModel:
+             (noise.base_ang_vel,) * 3 + (noise.projected_gravity,) * 3 + (noise.joint_pos,) * 12
+             + (noise.joint_vel,) * 12 + (0.,) * (17 if cfg.experiment.actor_phase else 15)) * cfg.noise.noise_level
+         self.spec = AlgorithmSpec(self.physical_dim + 4, self.physical_dim - 45, 12, sum(self.observation_term_dims),
+-                                  cfg.env.num_critic_obs, 26, MEMORY_DIM, 3,
+-                                  "go2_reference_velocity_v7_residual_fk_v1",
++                                  cfg.env.num_critic_obs, CONTEXT_DIM, MEMORY_DIM, 3,
++                                  "go2_reference_velocity_v8_residual_fk_startup_dr_v1",
+                                   history_length=cfg.env.num_obs_history,
+                                   model_id="supermimic_moe_velocity_v1")
+ 
+@@ -86,6 +85,40 @@ class Go2ReferenceTaskModel:
+         self.hip_ids = torch.as_tensor(hip_ids, dtype=torch.long, device=self.device)
+         self.knee_ids = torch.as_tensor(knee_ids, dtype=torch.long, device=self.device)
+         self.foot_ids = torch.as_tensor(foot_ids, dtype=torch.long, device=self.device)
++        compiled = env.sim.mj_model
++        joint_ids = [compiled.joint("robot/" + name).id for name in JOINT_NAMES]
++        actuator_for_joint = {int(joint): index for index, joint in enumerate(compiled.actuator_trnid[:, 0])}
++        self.actuator_ids = torch.tensor([actuator_for_joint[joint] for joint in joint_ids],
++                                         dtype=torch.long, device=self.device)
++        self.dof_ids = torch.tensor(compiled.jnt_dofadr[joint_ids].copy(), dtype=torch.long, device=self.device)
++        self.limb_body_ids = torch.tensor(
++            [compiled.body("robot/" + name.removesuffix("_joint")).id for name in JOINT_NAMES],
++            dtype=torch.long, device=self.device)
++        self.base_body_id = compiled.body("robot/base").id
++        self.simulation_model = env.sim.model
++        ids = self.actuator_ids.cpu().numpy()
++        self.nominal_base_mass = torch.tensor(compiled.body_mass[self.base_body_id], dtype=torch.float32, device=self.device)
++        self.nominal_limb_mass = torch.tensor(compiled.body_mass[self.limb_body_ids.cpu().numpy()].copy(),
++                                              dtype=torch.float32, device=self.device)
++        self.nominal_kp = torch.tensor(compiled.actuator_gainprm[ids, 0].copy(), dtype=torch.float32, device=self.device)
++        self.nominal_kd = torch.tensor(-compiled.actuator_biasprm[ids, 2].copy(), dtype=torch.float32, device=self.device)
++        self.nominal_armature = torch.tensor(compiled.dof_armature[self.dof_ids.cpu().numpy()].copy(),
++                                             dtype=torch.float32, device=self.device)
++
++    def dynamics_context(self, ids):
++        """按真实模型参数生成固定动力学条件；名义值与归一化沿用指定heightmap实现。"""
++        mass = self.simulation_model.body_mass
++        base_mass = mass[ids, self.base_body_id, None] if mass.ndim == 2 else mass[self.base_body_id].expand(ids.numel(), 1)
++        limb_mass = mass[ids][:, self.limb_body_ids] if mass.ndim == 2 else mass[self.limb_body_ids].expand(ids.numel(), -1)
++        gain, bias = self.simulation_model.actuator_gainprm, self.simulation_model.actuator_biasprm
++        kp = gain[ids][:, self.actuator_ids, 0] if gain.ndim == 3 else gain[self.actuator_ids, 0].expand(ids.numel(), -1)
++        kd = -bias[ids][:, self.actuator_ids, 2] if bias.ndim == 3 else -bias[self.actuator_ids, 2].expand(ids.numel(), -1)
++        friction, armature = self.simulation_model.dof_frictionloss, self.simulation_model.dof_armature
++        friction = friction[ids][:, self.dof_ids] if friction.ndim == 2 else friction[self.dof_ids].expand(ids.numel(), -1)
++        armature = armature[ids][:, self.dof_ids] if armature.ndim == 2 else armature[self.dof_ids].expand(ids.numel(), -1)
++        return torch.cat(((base_mass - self.nominal_base_mass) / 1.5,
++                          limb_mass / self.nominal_limb_mass - 1., kp / self.nominal_kp - 1., kd / self.nominal_kd - 1.,
++                          friction / .2, (armature - self.nominal_armature) / .01), -1)
+ 
+     def configure_collection_compile(self, *, enabled: bool, backend: str):
+         """仅编译张量拼接，仿真实体属性读取留在编译边界外。"""
+@@ -167,7 +200,7 @@ class Go2ReferenceTaskModel:
+     def model_input_from_scan(self, state: TaskState, action: Tensor, scan: Tensor) -> Tensor:
+         """复用同一状态的地形扫描，保持模型输入顺序与梯度。"""
+         return torch.cat((self.physical_features(state), action, state.memory[:, PREVIOUS_ACTION],
+-                          self.simulation_context(state), scan), -1)
++                          self.simulation_context(state), state.context[:, CONTEXT_DYNAMICS], scan), -1)
+ 
+     def supervised_model_input(self, state: TaskState, action: Tensor, recorded: TaskState) -> Tensor:
+         """参考监督使用记录pose处的地形relief，加上自回归预测的机身高度。"""
+@@ -178,7 +211,7 @@ class Go2ReferenceTaskModel:
+         """复用已按原边界量化的记录地形，只更新自回归高度。"""
+         scan = recorded_relief + state.physical[:, HEIGHT]
+         return torch.cat((self.physical_features(state), action, state.memory[:, PREVIOUS_ACTION],
+-                          self.simulation_context(state), scan), -1)
++                          self.simulation_context(state), state.context[:, CONTEXT_DYNAMICS], scan), -1)
+ 
+     def privileged(self, state: TaskState) -> Tensor:
+         return self.privileged_from_scan(state, self.terrain_scan(state))
+diff --git a/src/tasks/locomotion/go2_supermimic/mdp/state_spec.py b/src/tasks/locomotion/go2_supermimic/mdp/state_spec.py
+index a8932bb..2f8bcf0 100644
+--- a/src/tasks/locomotion/go2_supermimic/mdp/state_spec.py
++++ b/src/tasks/locomotion/go2_supermimic/mdp/state_spec.py
+@@ -21,4 +21,6 @@ CONTEXT_ENCODER_BIAS = slice(1, 13)
+ CONTEXT_ORIGIN = slice(16, 19)
+ CONTEXT_RANGES = slice(19, 25)
+ CONTEXT_ZERO_PROBABILITY = 25
+-CONTEXT_DIM = 26
++# 机身质量、四肢质量、Kp、Kd、关节摩擦、armature，关节与连杆均按JOINT_NAMES排列。
++CONTEXT_DYNAMICS = slice(26, 87)
++CONTEXT_DIM = CONTEXT_DYNAMICS.stop
+diff --git a/src/tasks/locomotion/go2_supermimic/rl/transition_adapter.py b/src/tasks/locomotion/go2_supermimic/rl/transition_adapter.py
+index e31c0c6..db195e6 100644
+--- a/src/tasks/locomotion/go2_supermimic/rl/transition_adapter.py
++++ b/src/tasks/locomotion/go2_supermimic/rl/transition_adapter.py
+@@ -21,7 +21,7 @@ from ..config.env_cfgs import (
+ )
+ from ..mdp.curriculums import CommandCurriculum, TerrainCurriculum
+ from ..mdp.state_spec import (
+-    ACTION_DIM, COMMAND_TIMER, CONTEXT_DIM, CONTEXT_ENCODER_BIAS, CONTEXT_FRICTION,
++    ACTION_DIM, COMMAND_TIMER, CONTEXT_DIM, CONTEXT_DYNAMICS, CONTEXT_ENCODER_BIAS, CONTEXT_FRICTION,
+     CONTEXT_ORIGIN, CONTEXT_RANGES, CONTEXT_ZERO_PROBABILITY,
+     COMMAND_OVERRIDE,
+ )
+@@ -68,7 +68,7 @@ class Go2TransitionAdapter:
+                                   self.robot.data.soft_joint_pos_limits[0].clone(), self.surface, device=self.device)
+             self.task.bind_env(self.raw_env)
+             self.foot_geom_id = self.raw_env.sim.mj_model.geom("robot/FL_foot_collision").id
+-            self.base_body_id = self.raw_env.sim.mj_model.body("robot/base").id
++            self.base_body_id = self.task.base_body_id
+             self.nominal_body_ipos = torch.as_tensor(
+                 self.raw_env.sim.mj_model.body_ipos[self.base_body_id].copy(), device=self.device)
+             self.command_curriculum = CommandCurriculum(self.cfg.commands, self.map.family_names, self.device)
+@@ -147,6 +147,7 @@ class Go2TransitionAdapter:
+         bounds, probability = self.command_curriculum.parameters(self.terrain_curriculum.family_ids[ids])
+         context[:, CONTEXT_RANGES] = bounds
+         context[:, CONTEXT_ZERO_PROBABILITY] = probability.squeeze(-1)
++        context[:, CONTEXT_DYNAMICS] = self.task.dynamics_context(ids)
+         return context
+ 
+     def _reset_rows(self, ids):

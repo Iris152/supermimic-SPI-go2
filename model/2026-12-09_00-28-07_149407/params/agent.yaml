@@ -1,0 +1,99 @@
+algorithm: moe_history
+config:
+  replay_capacity: 1000
+  collect_steps: 2.5
+  warmup_iterations: 0
+  wm_rewarmup_iterations: 1500
+  critic_warmup_iterations: 500
+  wm_hidden:
+  - 1024
+  - 1024
+  - 1024
+  wm_window: 8
+  wm_batch: 2048
+  wm_updates: 5
+  imag_batch: 2048
+  horizon: 32
+  gamma: 0.99
+  lam: 0.95
+  actor_hidden:
+  - 512
+  - 256
+  - 128
+  critic_hidden:
+  - 512
+  - 256
+  - 128
+  moe_expert_num: 8
+  moe_hidden:
+  - 512
+  - 256
+  - 128
+  moe_latent_dim: 32
+  velocity_loss_coef: 1.0
+  learning_rate: 0.0004
+  actor_lr_scale: 4.0
+  actor_optimizer: muon_adam
+  wm_optimizer: muon_adam
+  muon_weight_decay: 0.1
+  actor_ramp_iterations: 500
+  lr_decay_iterations: 10000
+  lr_final_frac: 0.03
+  critic_epochs: 5
+  critic_minibatches: 4
+  grad_clip: 1.0
+  grad_clip_element: 0.1
+  compile_imagination: true
+  compile_backend: inductor
+  action_noise: 0.3
+  collect_det_frac: 0.25
+  wm_prioritized_frac: 0.25
+  wm_archive_frac: 0.25
+  archive_size: 100000
+  archive_keep_prob: 0.02
+  collapse_falls: 3.0
+  collapse_interval: 50
+  driver_frac: 0.25
+  expert_frac: 0.0
+  driver_fade:
+  - 1000000000
+  - 1000000000
+execution:
+  imag_microbatch: 4096
+  critic_microbatch: 32768
+  wm_compile: true
+  fused_adam: true
+  cuda_graph: true
+  detailed_timing: false
+  timing_interval: 1
+  metric_interval: 10
+  replay_history_storage: frames
+  wm_bf16: true
+  actor_bf16: true
+  critic_bf16: true
+runner:
+  actor_bf16: true
+  critic_bf16: true
+  critic_microbatch: 32768
+  cuda_graph: true
+  detailed_timing: false
+  driver:
+    expert_frac: 0.0
+    expert_policy: ''
+    fade_iterations:
+    - 1000000000
+    - 1000000000
+    frac: 0.25
+    policy: ''
+  enable_control_updates: true
+  fused_adam: true
+  imag_microbatch: 4096
+  log_interval: 1
+  max_iterations: 10000
+  metric_interval: 10
+  replay_history_storage: frames
+  save_interval: 10000
+  standing_zero_noise: true
+  timing_interval: 1
+  wm_bf16: true
+  wm_compile: true
