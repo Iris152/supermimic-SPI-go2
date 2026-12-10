@@ -90,6 +90,12 @@ class Go2ReferenceCfg(BaseConfig):
 
         contact_source = "model"  # 想象端默认使用受监督接触概率；height可显式选择足高近似对照。
         actor_phase = True  # 原45维末尾追加sin／cos，相位与步态奖励共用时钟。
+        pace_enabled = False  # PACE 观测与前馈补偿；旧检查点默认保持原47维策略输入。
+        pace_observer_bandwidth = 1.0  # 按PACE式一阶观测器更新，单位rad/s等效滤波带宽。
+        pace_compensation_gain = 1.0
+        pace_action_limit = 0.10  # 归一化关节目标上的每周期最大补偿。
+        payload_mass_kg = 0.0  # 评测用刚性点载荷尺寸由机器人MJCF载荷盒确定。
+        payload_position = (0.0, 0.0, 0.0)  # Go2 base坐标系中的载荷盒中心，单位m。
 
     class sim:
         """平地和粗糙地形共用的仿真预算；物理步长以秒计。"""
@@ -173,6 +179,11 @@ class Go2ReferenceCfg(BaseConfig):
         effort_limit = {"hip": 23.7, "thigh": 23.7, "calf": 45.43}
         armature = {"hip": 0.01, "thigh": 0.01, "calf": 0.01}
         action_scales = {"hip": 0.25, "thigh": 0.5, "calf": 0.5}
+        effort_limit_scale = {
+            f"{leg}_{joint}_joint": 1.0
+            for leg in ("FL", "FR", "RL", "RR")
+            for joint in ("hip", "thigh", "calf")
+        }
         decimation = 4
         soft_joint_pos_limit_factor = 0.9
         delay_min_lag = 0

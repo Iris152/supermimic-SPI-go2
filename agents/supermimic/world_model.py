@@ -121,7 +121,7 @@ class WorldModel(nn.Module):
                   else self.task.supervised_model_input(state, action, recorded_current))
         delta = self.predict_delta(inputs)
         physical = self.task.integrate(state, action, delta)
-        return self.task.advance(state, action, physical)
+        return self.task.advance(state, action, physical, model_delta=delta)
 
     def predict_delta(self, inputs: Tensor) -> Tensor:
         """只计算网络残差，供想象和监督共享原有精度与归一化边界。"""

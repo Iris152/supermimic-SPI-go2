@@ -54,7 +54,8 @@ class Go2TransitionAdapter:
         if video_width is not None:
             env_cfg.viewer.width = video_width
         self.raw_env = ManagerBasedRlEnv(cfg=env_cfg, device=device, render_mode=render_mode)
-        if not self.play:
+        self.raw_env.pace_enabled = self.cfg.experiment.pace_enabled
+        if not self.play or self.cfg.experiment.pace_enabled:
             self.raw_env.step = MethodType(step_manual_reset, self.raw_env)
         try:
             self.device = next(iter(self.raw_env.scene.entities.values())).data.joint_pos.device
@@ -67,6 +68,14 @@ class Go2TransitionAdapter:
             self.task = Go2ReferenceTaskModel(self.cfg, self.robot.data.default_joint_pos[0].clone(),
                                   self.robot.data.soft_joint_pos_limits[0].clone(), self.surface, device=self.device)
             self.task.bind_env(self.raw_env)
+            if self.cfg.experiment.pace_enabled:
+                from .pace import PaceObserver
+
+                self.pace = PaceObserver(self)
+                self.raw_env.pace = self.pace
+                self.raw_env.pace_task = self.task
+                self.raw_env.pace_torque_peak = torch.zeros(self.num_envs, ACTION_DIM, device=self.device)
+                self.raw_env.step = MethodType(step_manual_reset, self.raw_env)
             self.foot_geom_id = self.raw_env.sim.mj_model.geom("robot/FL_foot_collision").id
             self.base_body_id = self.task.base_body_id
             self.nominal_body_ipos = torch.as_tensor(
@@ -156,6 +165,9 @@ class Go2TransitionAdapter:
         physical = self.task.read_physical(self.raw_env)
         context = self._context(ids)
         reset_state = self.task.initialize_state(physical[ids], context)
+        if self.cfg.experiment.pace_enabled:
+            self.pace.reset(ids, self.robot.data.joint_vel[ids][:, self.task.joint_ids])
+            self.raw_env.pace_torque_peak[ids] = 0
         if self._play_commands is not None:
             reset_state.command.copy_(self._play_commands[ids])
             reset_state.memory[:, COMMAND_OVERRIDE] = 1
@@ -215,6 +227,8 @@ class Go2TransitionAdapter:
         episode_sums = tuple(self._episode_reward_sums[name] for name in self._reward_names)
         final, reward, terminated, truncated, metrics = self._transition_kernel(
             before, actions, physical, contact_times, raw_truncated, self._play_commands, episode_sums)
+        if self.cfg.experiment.pace_enabled:
+            final.memory[:, self.task.pace_slice] = self.pace.disturbance
         if not self.play:
             self.command_curriculum.control_steps += 1
             self.terrain_curriculum.control_steps = self.raw_env.common_step_counter

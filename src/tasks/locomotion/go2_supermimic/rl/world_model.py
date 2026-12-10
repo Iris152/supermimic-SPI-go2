@@ -40,7 +40,8 @@ class Go2WorldModel(WorldModel):
     def loss_scale(self):
         # 核心物理误差使用参考下限；任务辅助量继续采用原有标准差尺度。
         scale = self.increment_norm.var.sqrt() + 1e-6
-        core = torch.maximum((self.increment_norm.var[:GENERALIZED_DELTA_DIM] + 1e-8).sqrt(), self.core_error_floor)
+        core = torch.maximum((self.increment_norm.var[:self.core_error_floor.numel()] + 1e-8).sqrt(),
+                              self.core_error_floor)
         return torch.cat((core, scale[GENERALIZED_DELTA_DIM:]), -1)
 
     def _loss(self, window):
@@ -70,11 +71,16 @@ class Go2WorldModel(WorldModel):
             auxiliary = task.predicted_auxiliary(delta)
             projection = task._project_rotation(generalized[1])
             predicted = task._canonical_generalized_from_projection(generalized, next_ground_z, projection)
-            error = torch.cat((task.dynamics.error(predicted, tuple(value[:, step] for value in target_generalized)),
-                               auxiliary - target_auxiliary[:, step]), -1) / scale
+            error_parts = (task.dynamics.error(predicted, tuple(value[:, step] for value in target_generalized)),
+                           auxiliary - target_auxiliary[:, step])
+            if task.cfg.experiment.pace_enabled:
+                error_parts += (delta[:, 80:92] - target.memory[:, task.pace_slice],)
+            error = torch.cat(error_parts, -1) / scale
             total = total + (error.square().mean(-1) * window.valid[:, step]).sum()
             if step + 1 < steps:
                 physical = task._physical_state_from_projection(generalized, auxiliary, next_ground_z, projection)
                 current = TaskState(physical, target.memory, target.command, target.context)
+                if task.cfg.experiment.pace_enabled:
+                    current.memory[:, task.pace_slice] = delta[:, 80:92]
                 ground_z = next_ground_z
         return total / window.valid.sum().clamp_min(1)

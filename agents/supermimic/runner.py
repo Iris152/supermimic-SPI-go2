@@ -35,6 +35,44 @@ def _cpu_tree(value):
     return deepcopy(value)
 
 
+def _expand_pace_actor_state(current, saved, *, old_width, new_width, history_length):
+    """把旧帧统计及首层权重映射到末尾追加12维扰动观测的布局。"""
+    if new_width != old_width + 12:
+        raise ValueError("PACE warm-start only supports appending its 12 disturbance features")
+    old_history_width = old_width * history_length
+    new_history_width = new_width * history_length
+    mapped = {}
+    for name, target in current.items():
+        source = saved[name]
+        if source.shape == target.shape:
+            mapped[name] = source
+        elif name in ("normalizer.mean", "normalizer.var"):
+            target_view = target.clone().reshape(history_length, new_width)
+            source_view = source.reshape(history_length, old_width)
+            target_view[:, :old_width] = source_view
+            mapped[name] = target_view.reshape(new_history_width)
+        elif name in ("frame_normalizer.mean", "frame_normalizer.var"):
+            target_value = target.clone()
+            target_value[:old_width] = source
+            mapped[name] = target_value
+        elif name in ("encoder.moe.experts.backbone.network.0.weight",
+                      "encoder.moe.gating_network.0.network.0.weight"):
+            target_value = torch.zeros_like(target)
+            target_value.reshape(target.shape[0], history_length, new_width)[
+                :, :, :old_width
+            ] = source.reshape(source.shape[0], history_length, old_width)
+            mapped[name] = target_value
+        elif name == "actor.network.0.weight":
+            target_value = torch.zeros_like(target)
+            target_value[:, :source.shape[1]] = source
+            mapped[name] = target_value
+        else:
+            raise ValueError(f"PACE actor expansion cannot map parameter {name}")
+    if old_history_width != saved["normalizer.mean"].numel():
+        raise ValueError("Saved actor history width does not match its checkpoint metadata")
+    return mapped
+
+
 
 class SuperMimicRunner:
     """参考采集与优化循环；恢复区分重新计时的热启动与保留迭代号的继续训练。"""
@@ -554,8 +592,17 @@ class SuperMimicRunner:
         """
         data = torch.load(path, map_location=self.device, weights_only=False)
         saved_config = SuperMimicConfig(**data["config"])
-        self.actor.load_state_dict(data["actor"], strict=True)
-        same = {"actor": True}
+        saved_actor = data["actor"]
+        saved_spec = data["spec"]
+        if saved_spec["observation_dim"] == self.spec.observation_dim:
+            self.actor.load_state_dict(saved_actor, strict=True)
+        else:
+            saved_actor = _expand_pace_actor_state(
+                self.actor.state_dict(), saved_actor, old_width=saved_spec["observation_dim"],
+                new_width=self.spec.observation_dim, history_length=self.spec.history_length,
+            )
+            self.actor.load_state_dict(saved_actor, strict=True)
+        same = {"actor": saved_spec["observation_dim"] == self.spec.observation_dim}
         for name, checkpoint_key in (("critic", "critic"), ("model", "world_model")):
             state = data[checkpoint_key]
             current = getattr(self, name).state_dict()

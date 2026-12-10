@@ -25,7 +25,7 @@ from .reference_state import (
 from .state_spec import (
     COMMAND_TIMER, CONTEXT_DIM, CONTEXT_DYNAMICS, CONTEXT_ENCODER_BIAS,
     FOOT_NAMES, PREVIOUS_ACTION, PREVIOUS_PREVIOUS_ACTION, ELAPSED_TIME, AIR_TIME, CONTACT, CONTACT_TIME, COMMAND_OVERRIDE,
-    HEADING_TARGET, STANDING, FORWARD, MEMORY_DIM, JOINT_NAMES,
+    HEADING_TARGET, STANDING, FORWARD, MEMORY_DIM, JOINT_NAMES, PACE_DISTURBANCE, PACE_MEMORY_DIM,
 )
 
 
@@ -47,9 +47,18 @@ class Go2ReferenceTaskModel:
         self.auxiliary = slice(AUXILIARY.start, self.physical_dim)
         self.root_quat = slice(self.physical_dim, self.physical_dim + 4)
         self.model_input_dim = self.physical_dim + 114 + CONTEXT_DYNAMICS.stop - CONTEXT_DYNAMICS.start
+        if cfg.experiment.pace_enabled:
+            self.model_input_dim += 12
         self.dynamics = ResidualDynamics(self.dt, cfg.control.decimation)
+        self.pace_slice = PACE_DISTURBANCE
+        self.memory_dim = PACE_MEMORY_DIM if cfg.experiment.pace_enabled else MEMORY_DIM
+        self.pace_kp = torch.tensor([cfg.control.stiffness[name.split("_")[1]] for name in JOINT_NAMES], device=self.device)
+        self.pace_kd = torch.tensor([cfg.control.damping[name.split("_")[1]] for name in JOINT_NAMES], device=self.device)
+        self.pace_action_scale = torch.tensor([cfg.control.action_scales[name.split("_")[1]] for name in JOINT_NAMES],
+                                             device=self.device)
         self.kinematics = Go2Kinematics(device=self.device)
-        self.observation_term_dims = type(self).observation_term_dims + ((2,) if cfg.experiment.actor_phase else ())
+        self.observation_term_dims = (type(self).observation_term_dims + ((2,) if cfg.experiment.actor_phase else ())
+                                      + ((12,) if cfg.experiment.pace_enabled else ()))
         self.default_joint_pos = torch.as_tensor(default_joint_pos, device=self.device, dtype=torch.float32).clone()
         self.joint_limits = torch.as_tensor(joint_limits, device=self.device, dtype=torch.float32).clone()
         self.posture_std = torch.tensor(
@@ -64,9 +73,13 @@ class Go2ReferenceTaskModel:
         self.noise_amplitude = self.default_joint_pos.new_tensor(
             (noise.base_ang_vel,) * 3 + (noise.projected_gravity,) * 3 + (noise.joint_pos,) * 12
             + (noise.joint_vel,) * 12 + (0.,) * (17 if cfg.experiment.actor_phase else 15)) * cfg.noise.noise_level
-        self.spec = AlgorithmSpec(self.physical_dim + 4, self.physical_dim - 45, 12, sum(self.observation_term_dims),
-                                  cfg.env.num_critic_obs, CONTEXT_DIM, MEMORY_DIM, 3,
-                                  "go2_reference_velocity_v8_residual_fk_startup_dr_v1",
+        delta_dim = self.physical_dim - 45 + (12 if cfg.experiment.pace_enabled else 0)
+        semantic_id = ("go2_reference_velocity_v8_residual_fk_startup_dr_v1_pace"
+                       if cfg.experiment.pace_enabled else
+                       "go2_reference_velocity_v8_residual_fk_startup_dr_v1")
+        self.spec = AlgorithmSpec(self.physical_dim + 4, delta_dim, 12, sum(self.observation_term_dims),
+                                  cfg.env.num_critic_obs, CONTEXT_DIM, self.memory_dim, 3,
+                                  semantic_id,
                                   history_length=cfg.env.num_obs_history,
                                   model_id="supermimic_moe_velocity_v1")
 
@@ -79,6 +92,8 @@ class Go2ReferenceTaskModel:
     def bind_env(self, env):
         """在任务设备缓存FL、FR、RL、RR顺序的关节中心与足端site索引。"""
         robot = env.scene["robot"]
+        joint_ids, _ = robot.find_joints(JOINT_NAMES, preserve_order=True)
+        self.joint_ids = torch.as_tensor(joint_ids, dtype=torch.long, device=self.device)
         hip_ids, _ = robot.find_bodies(tuple(f"{leg}_thigh" for leg in FOOT_NAMES), preserve_order=True)
         knee_ids, _ = robot.find_bodies(tuple(f"{leg}_calf" for leg in FOOT_NAMES), preserve_order=True)
         foot_ids, _ = robot.find_sites(FOOT_NAMES, preserve_order=True)
@@ -135,7 +150,7 @@ class Go2ReferenceTaskModel:
             data.root_link_pos_w, data.heading_w, data.body_link_pos_w, data.site_pos_w,
             data.projected_gravity_b, data.root_link_lin_vel_w, data.root_link_ang_vel_b,
             data.joint_pos, data.default_joint_pos, data.joint_vel, data.joint_acc,
-            data.site_lin_vel_w, sensor.found, sensor.force, data.actuator_force,
+            data.site_lin_vel_w, sensor.found, sensor.force, data.actuator_force[:, self.actuator_ids],
             history, momentum, data.root_link_quat_w)
 
     def _read_physical_tensors(self, position, yaw, body_position, site_position, gravity,
@@ -197,10 +212,20 @@ class Go2ReferenceTaskModel:
     def model_input(self, state: TaskState, action: Tensor) -> Tensor:
         return self.model_input_from_scan(state, action, self.terrain_scan(state))
 
+    def compensated_action(self, state: TaskState, action: Tensor) -> Tensor:
+        """将关节扰动力矩按线性PD刚度换算为受限的归一化位置目标。"""
+        correction = (-self.cfg.experiment.pace_compensation_gain * state.memory[:, PACE_DISTURBANCE]
+                      / (self.pace_kp * self.pace_action_scale))
+        limit = self.cfg.experiment.pace_action_limit
+        return action + correction.clamp(-limit, limit)
+
     def model_input_from_scan(self, state: TaskState, action: Tensor, scan: Tensor) -> Tensor:
         """复用同一状态的地形扫描，保持模型输入顺序与梯度。"""
+        if self.cfg.experiment.pace_enabled:
+            action = self.compensated_action(state, action)
+        disturbance = state.memory[:, PACE_DISTURBANCE] if self.cfg.experiment.pace_enabled else state.memory[:, :0]
         return torch.cat((self.physical_features(state), action, state.memory[:, PREVIOUS_ACTION],
-                          self.simulation_context(state), state.context[:, CONTEXT_DYNAMICS], scan), -1)
+                          self.simulation_context(state), state.context[:, CONTEXT_DYNAMICS], scan, disturbance), -1)
 
     def supervised_model_input(self, state: TaskState, action: Tensor, recorded: TaskState) -> Tensor:
         """参考监督使用记录pose处的地形relief，加上自回归预测的机身高度。"""
@@ -209,9 +234,12 @@ class Go2ReferenceTaskModel:
 
     def supervised_model_input_from_relief(self, state: TaskState, action: Tensor, recorded_relief: Tensor) -> Tensor:
         """复用已按原边界量化的记录地形，只更新自回归高度。"""
+        if self.cfg.experiment.pace_enabled:
+            action = self.compensated_action(state, action)
         scan = recorded_relief + state.physical[:, HEIGHT]
+        disturbance = state.memory[:, PACE_DISTURBANCE] if self.cfg.experiment.pace_enabled else state.memory[:, :0]
         return torch.cat((self.physical_features(state), action, state.memory[:, PREVIOUS_ACTION],
-                          self.simulation_context(state), state.context[:, CONTEXT_DYNAMICS], scan), -1)
+                          self.simulation_context(state), state.context[:, CONTEXT_DYNAMICS], scan, disturbance), -1)
 
     def privileged(self, state: TaskState) -> Tensor:
         return self.privileged_from_scan(state, self.terrain_scan(state))
@@ -244,6 +272,8 @@ class Go2ReferenceTaskModel:
             moving = state.command[:, :2].norm(dim=-1) + state.command[:, 2].abs() > self.cfg.reward.gait.command_threshold
             phase_features = torch.stack((phase.sin(), phase.cos()), -1) * moving[:, None]
             observation = torch.cat((observation, phase_features), -1)
+        if self.cfg.experiment.pace_enabled:
+            observation = torch.cat((observation, state.memory[:, PACE_DISTURBANCE] / 10.0), -1)
         return observation
 
     # ---------- 命令及确定性记忆 ----------
@@ -251,7 +281,7 @@ class Go2ReferenceTaskModel:
     def initialize_state(self, physical: Tensor, context: Tensor) -> TaskState:
         """重置命令及全部确定性记忆；接触计时与来源传感器一样从零开始。"""
         command, timer, heading, standing, forward = sample_commands(self.cfg.commands, context, physical[:, 72])
-        memory = physical.new_zeros((physical.shape[0], MEMORY_DIM))
+        memory = physical.new_zeros((physical.shape[0], self.memory_dim))
         memory[:, COMMAND_TIMER] = timer
         memory[:, HEADING_TARGET] = heading
         memory[:, STANDING] = standing
@@ -268,7 +298,8 @@ class Go2ReferenceTaskModel:
         base_ground = self.surface_height(pose[:, :2])
         return physical[:, HEIGHT] + base_ground[:, None] + feet[..., 2] - self.surface_height(xy)
 
-    def advance(self, state: TaskState, action: Tensor, next_physical: Tensor, *, contact_times=None) -> TaskState:
+    def advance(self, state: TaskState, action: Tensor, next_physical: Tensor, *, contact_times=None,
+                model_delta=None) -> TaskState:
         """真实端读取子步计时；想象端默认使用受监督接触概率。"""
         clock = state.memory[:, ELAPSED_TIME] + self.dt
         command, timer, heading, standing, forward = advance_commands(self.cfg.commands, state, next_physical, self.dt)
@@ -285,10 +316,17 @@ class Go2ReferenceTaskModel:
         else:
             air_time, contact_time = contact_times
             contact = (contact_time > 0).to(next_physical.dtype)
-        memory = torch.cat((action, clock[:, None], timer[:, None], heading[:, None],
+        if self.cfg.experiment.pace_enabled:
+            memory_action = self.compensated_action(state, action)
+        else:
+            memory_action = action
+        memory = torch.cat((memory_action, clock[:, None], timer[:, None], heading[:, None],
                             standing.to(action.dtype)[:, None], forward.to(action.dtype)[:, None], contact,
                             air_time, contact_time, state.memory[:, COMMAND_OVERRIDE, None],
                             state.memory[:, PREVIOUS_ACTION]), -1)
+        if self.cfg.experiment.pace_enabled:
+            disturbance = state.memory[:, PACE_DISTURBANCE] if model_delta is None else model_delta[:, 80:92]
+            memory = torch.cat((memory, disturbance), -1)
         return TaskState(next_physical, memory, command, state.context)
 
     # ---------- 广义状态、残差积分与正运动学 ----------
@@ -335,19 +373,21 @@ class Go2ReferenceTaskModel:
 
     def model_target(self, state: TaskState, next_state: TaskState) -> Tensor:
         """沿用BlinkMimic的速度增量与位置残差目标，附加Go2独立辅助量。"""
+        disturbance = next_state.memory[:, PACE_DISTURBANCE] if self.cfg.experiment.pace_enabled else next_state.memory[:, :0]
         return torch.cat((self.dynamics.target(self.generalized_state(state), self.generalized_state(next_state)),
-                          self.independent_auxiliary(next_state)), -1)
+                          self.independent_auxiliary(next_state), disturbance), -1)
 
     def model_increment(self, state: TaskState, next_state: TaskState) -> Tensor:
         """普通物理增量只用于误差尺度统计，避免残差方差改变监督权重。"""
+        disturbance = next_state.memory[:, PACE_DISTURBANCE] if self.cfg.experiment.pace_enabled else next_state.memory[:, :0]
         return torch.cat((self.dynamics.increments(self.generalized_state(state), self.generalized_state(next_state)),
-                          self.independent_auxiliary(next_state)), -1)
+                          self.independent_auxiliary(next_state), disturbance), -1)
 
     @staticmethod
     def predicted_auxiliary(delta: Tensor) -> Tensor:
         """独立辅助头仅对接触logit取sigmoid，其余保持原量纲。"""
         return torch.cat((delta[:, GENERALIZED_DELTA_DIM:MODEL_CONTACT.start],
-                          delta[:, MODEL_CONTACT].sigmoid(), delta[:, MODEL_CONTACT.stop:]), -1)
+                          delta[:, MODEL_CONTACT].sigmoid(), delta[:, MODEL_CONTACT.stop:80]), -1)
 
     def canonical_generalized(self, generalized, ground_z):
         """重放物理视图的数值边界，监督误差无需重建FK与足速。"""

@@ -43,7 +43,7 @@ class Imagination:
             features = self.task.privileged_from_scan(state, scan)
         delta = self.model.predict_delta(self.task.model_input_from_scan(state, action, scan))
         physical, next_ground_z = self.task.integrate_imagination(state, action, delta, ground_z)
-        predicted = self.task.advance(state, action, physical)
+        predicted = self.task.advance(state, action, physical, model_delta=delta)
         failure = self.task.soft_termination(predicted)
         reward = self.task.reward(state, action, predicted, failure)
         frame = self.task.observe(predicted, noisy=True)
