@@ -1,0 +1,15 @@
+% Copyright (c) 2026-2027 zh
+% 在支持中文的双栏稿中加载 graphicx 后，从仓库根目录编译。
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\linewidth]{docs/figures/round4/offline.pdf}
+  \caption{第一轮的动力学网络分别支持策略训练和第四轮响应预测。蓝色为继承，灰色为冻结，橙色为本轮训练，绿色为预测或监督。乘号连接层宽与层数或时间与通道数。曲线为同一状态下三种首拍干预的未来前向速度。}
+  \label{fig:go2-offline}
+\end{figure*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\linewidth]{docs/figures/round4/online.pdf}
+  \caption{近期真实传感误差更新名义轨迹与动作响应。蓝色为继承主干，灰色为固定路径，橙色为反馈适应和动作求导，绿色为预测与执行。乘号连接时间或候选数与通道数，或标明矩阵形状。小图为八拍前向速度估计。下一拍新观测回到第一行。}
+  \label{fig:go2-online}
+\end{figure*}

@@ -1,0 +1,5 @@
+# Copyright (c) 2026-2027 zh
+venue: cvpr
+font: times
+roles: {backbone: blue.light, core: orange.light, output: green.light, frozen: "#E7E6E6"}
+symbols: {}

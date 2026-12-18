@@ -1,0 +1,59 @@
+# Copyright (c) 2026-2027 zh
+paper: paper.yaml
+figure: {id: offline, venue: cvpr, width: double, font: times, pptx_app: office, pad_top: 5, pad_bottom: 5}
+layout: col
+gap: 15
+panels:
+  - id: origins
+    frame: none
+    title: "（一）策略来源与新增监督    |    训练阶段允许使用真实物理响应"
+    body:
+      - row:
+          gap: 13
+          body:
+            - {id: wm, text: "第一轮世界模型\n312 → 1024×3 → 92", role: backbone}
+            - {id: actor, text: "想象轨迹反传\n第一轮 Actor", role: backbone}
+            - {id: adapt, text: "第二轮监督适配\n冻结传感 Actor", role: frozen}
+            - {id: sim, text: "40 960 母状态\n每个分叉 7 路", role: output}
+            - {id: labels, text: "286 720 条轨迹\n首拍干预后跟随策略", role: output}
+            - {id: trajectories, shape: image, w: 47, h: 22, src: branches.png}
+  - id: update
+    frame: none
+    title: "（二）第四轮联合训练    |    只继承第一轮动力学网络和归一化统计"
+    body:
+      - row:
+          gap: 13
+          body:
+            - {id: copy, text: "复制 4 层权重与偏置\n归一化统计固定", role: backbone}
+            - {id: ft, text: "动力学主干微调\n学习率 0.00018", role: core}
+            - {id: new, text: "新建传感头与编码器\n新建六拍动作响应头", role: core}
+            - {id: targets, text: "下一帧 29维\n运动轨迹 6×17", role: output}
+            - {id: loss, text: "状态与配对差分\n斜率与收益排序", role: core}
+  - id: comparison
+    frame: none
+    title: "（三）匹配对照    |    保持策略、样本、网络容量和每组 15 504 次更新一致"
+    body:
+      - row:
+          gap: 13
+          body:
+            - {id: fixed, text: "全量冻结原主干\n仅训练新模块", role: frozen}
+            - {id: random, text: "随机主干\n同步训练新模块", role: core}
+            - {id: sets, text: "迁移与随机各三档\n每组均有三个种子", role: neutral}
+            - {id: validation, text: "独立选模与校准\n各 5 120 母状态", role: output}
+            - {id: chosen, text: "冻结模型与门控配置\n独立物理盲测", role: frozen}
+edges:
+  - {from: wm.e, to: actor.w}
+  - {from: actor.e, to: adapt.w}
+  - {from: adapt.e, to: sim.w}
+  - {from: sim.e, to: labels.w}
+  - {from: labels.e, to: trajectories.w}
+  - {from: wm.s, to: copy.n, color: blue.deep}
+  - {from: copy.e, to: ft.w, color: blue.deep}
+  - {from: ft.e, to: new.w, color: orange.deep}
+  - {from: new.e, to: targets.w}
+  - {from: targets.e, to: loss.w}
+  - {from: labels.s, to: loss.n, color: green.deep}
+  - {from: sets.e, to: validation.w}
+  - {from: validation.e, to: chosen.w}
+caption: >-
+  第一轮的动力学网络分别支持策略训练和第四轮响应预测。蓝色为继承，灰色为冻结，橙色为本轮训练，绿色为预测或监督。乘号连接层宽与层数或时间与通道数。曲线为同一状态下三种首拍干预的未来前向速度。

@@ -1,0 +1,75 @@
+# Copyright (c) 2026-2027 zh
+paper: paper.yaml
+figure: {id: online, venue: cvpr, width: double, font: times, pptx_app: office, pad_top: 5, pad_bottom: 6}
+layout: col
+gap: 16
+panels:
+  - id: instruments
+    frame: none
+    body:
+      - row:
+          gap: 12
+          body:
+            - {id: sensor, shape: image, w: 45, h: 22, src: sensors.png}
+            - {id: obs, text: "本体估计 62维\n含 PACE 扰动12维", role: frozen}
+            - {id: actor, text: "指令3维与策略历史\nActor 5×59 → 12", role: frozen}
+            - {id: history, text: "动作与反馈记忆\n8 × 103", role: frozen}
+            - {id: port, text: "名义几何与估计接触\n最近 4 × 312", role: frozen}
+  - id: align
+    frame: none
+    body:
+      - row:
+          gap: 13
+          body:
+            - {id: telemetry, text: "20 拍电机与支撑\n每拍 4 × 28", role: frozen}
+            - {id: evidence, text: "限力与载荷证据\n12 + 5 维", role: core}
+            - {id: updated, text: "在线重算条件 192 维\n历史与证据加误差", role: core}
+            - {id: error, text: "已完成转移\n传感误差 3 × 29", role: core}
+            - {id: trunk, text: "继承动力学主干\n每拍 312 → 92", role: backbone}
+  - id: predict
+    frame: none
+    body:
+      - row:
+          gap: 13
+          body:
+            - {id: gradient, text: "仅对修正量反传\n两条梯度各 12 维", role: core}
+            - {id: obj, text: "折扣总代价 1 维\n跟踪、负荷与平滑", role: output}
+            - {id: forecast, text: "名义轨迹加动作响应\n每候选 6 × 17", role: output}
+            - {id: heads, text: "门控 128 维\n映射 12×48", role: core}
+            - {id: prior, text: "非对称限幅 12 维\n主干响应差 92 维", role: backbone}
+  - id: act
+    frame: none
+    body:
+      - row:
+          gap: 13
+          body:
+            - {id: moves, text: "零修正与六个备选\n候选 7 × 12", role: output}
+            - {id: score, text: "逐个复算与风险门控\n选定修正 12 维", role: output}
+            - {id: target, text: "基础动作加修正\n位置指令 12 维", role: output}
+            - {id: low, text: "PACE 补偿与 PD\n电机力矩 12 维", role: frozen}
+            - {id: next, text: "下一控制周期\n新观测与电机包", role: output}
+edges:
+  - {from: sensor.e, to: obs.w}
+  - {from: obs.e, to: actor.w}
+  - {from: actor.e, to: history.w}
+  - {from: history.e, to: port.w}
+  - {from: port.s, to: trunk.n}
+  - {from: telemetry.e, to: evidence.w}
+  - {from: evidence.e, to: updated.w}
+  - {from: history.s, to: updated.n}
+  - {from: trunk.w, to: error.e, color: blue.deep}
+  - {from: error.w, to: updated.e, color: orange.deep}
+  - {from: trunk.s, to: prior.n, color: blue.deep}
+  - {from: updated.s, to: forecast.n, color: orange.deep}
+  - {from: updated.s, to: heads.n, color: orange.deep}
+  - {from: prior.w, to: heads.e}
+  - {from: heads.w, to: forecast.e}
+  - {from: forecast.w, to: obj.e}
+  - {from: obj.w, to: gradient.e, color: orange.deep}
+  - {from: gradient.s, to: moves.n, color: orange.deep}
+  - {from: moves.e, to: score.w}
+  - {from: score.e, to: target.w}
+  - {from: target.e, to: low.w}
+  - {from: low.e, to: next.w}
+caption: >-
+  近期真实传感误差更新名义轨迹与动作响应。蓝色为继承主干，灰色为固定路径，橙色为反馈适应和动作求导，绿色为预测与执行。乘号连接时间或候选数与通道数，或标明矩阵形状。小图为八拍前向速度估计。下一拍新观测回到第一行。
